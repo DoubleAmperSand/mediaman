@@ -1,0 +1,70 @@
+# === Secrets & credentials ===
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+*.cer
+*.crt
+credentials.json
+secrets.json
+secret.json
+service-account*.json
+*-service-account.json
+google-credentials*.json
+*.secret
+.vault-token
+
+# === Claude (auth on shared volume — not project files) ===
+.claude/
+
+# === Node ===
+node_modules/
+.pnpm-store/
+npm-debug.log*
+yarn-error.log*
+.pnp.*
+
+# === Python ===
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+*.egg-info/
+dist/
+build/
+.mypy_cache/
+.pytest_cache/
+
+# === Build outputs ===
+dist/
+build/
+.next/
+.nuxt/
+out/
+target/
+*.class
+*.jar
+
+# === Large / compiled binaries ===
+*.so
+*.so.*
+*.dylib
+*.dll
+*.exe
+*.bin
+*.bak.*
+bin/ffmpeg
+bin/ffmpeg*
+bin/ffprobe
+bin/ffprobe*
+
+# === Logs & runtime ===
+*.log
+*.pid
+
+# === OS ===
+.DS_Store
+Thumbs.db
