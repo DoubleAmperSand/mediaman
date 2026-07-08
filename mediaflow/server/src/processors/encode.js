@@ -1,0 +1,207 @@
+import { rename, unlink, copyFile, mkdir, rm, readdir, readlink } from 'fs/promises';
+import { realpathSync } from 'fs';
+import { dirname, basename, extname, join } from 'path';
+import { encodeFile, verifyFile, checkNvencAvailable } from '../lib/ffmpeg.js';
+import { notifyPlex } from '../lib/plex.js';
+import db from '../db/index.js';
+
+const CODEC_EXT = { h265: '.mkv', av1: '.mkv', h264: '.mp4' };
+
+// Remote workers set this env var to a fast local scratch path, e.g. /tmp/mediaflow-work.
+// When absent, the server checks the perf_encode_mode setting instead.
+const WORKER_TEMP_DIR = process.env.WORKER_TEMP_DIR || null;
+const SERVER_TEMP_BASE = '/tmp/mediaflow-work';
+
+// Check /proc/*/fd to see if any process has filePath open.
+async function isFileInUse(filePath) {
+  let realPath;
+  try { realPath = realpathSync(filePath); } catch { return false; }
+  try {
+    const pids = await readdir('/proc');
+    for (const pid of pids) {
+      if (!/^\d+$/.test(pid)) continue;
+      try {
+        const fds = await readdir(`/proc/${pid}/fd`);
+        for (const fd of fds) {
+          try {
+            const link = await readlink(`/proc/${pid}/fd/${fd}`);
+            if (link === realPath) return true;
+          } catch { /* fd may have closed between readdir and readlink */ }
+        }
+      } catch { /* process may have exited */ }
+    }
+  } catch { /* /proc unavailable — non-Linux */ }
+  return false;
+}
+
+// Wait up to maxWaitMs for the file to be closed by all readers.
+// On Linux, rename() atomically replaces the target even if it's open,
+// so this is a courtesy wait rather than a hard requirement.
+async function waitForFileFree(filePath, job, { maxWaitMs = 300_000, pollMs = 15_000 } = {}) {
+  const deadline = Date.now() + maxWaitMs;
+  let warned = false;
+  while (Date.now() < deadline) {
+    if (!(await isFileInUse(filePath))) return;
+    if (!warned) {
+      console.warn(`[encode] ${basename(filePath)} is currently open (being watched?) — waiting up to 5 min before swap`);
+      warned = true;
+    }
+    await new Promise(r => setTimeout(r, pollMs));
+  }
+  console.warn(`[encode] ${basename(filePath)} still in use after wait — proceeding with atomic rename anyway`);
+}
+
+export default async function encodeProcessor(job) {
+  let { mediaId, filePath, codec, crf, preset, useCuda, container, speed, gpu } = job.data;
+
+  // Auto-fallback: if CUDA was requested but NVENC isn't available, switch to CPU
+  let gpuFallback = false;
+  if (useCuda) {
+    const nvencOk = await checkNvencAvailable();
+    if (!nvencOk) {
+      console.warn(`[encode] NVENC not available — falling back to CPU for job ${job.id}`);
+      useCuda = false;
+      gpuFallback = true;
+    }
+  }
+
+  const origExt   = extname(filePath);
+  const name      = basename(filePath, origExt);
+  const encodeExt = container ? `.${container}` : (CODEC_EXT[codec] || origExt);
+
+  // Remote workers always use local copy (WORKER_TEMP_DIR env set).
+  // The server checks the DB setting; default is in-place.
+  const modeRow = WORKER_TEMP_DIR ? null : db.prepare("SELECT value FROM settings WHERE key = 'perf_encode_mode'").get();
+  const useLocalCopy = !!WORKER_TEMP_DIR || modeRow?.value === 'localcopy';
+  const tempBase = WORKER_TEMP_DIR || SERVER_TEMP_BASE;
+
+  // readrate only applies in in-place mode (in local-copy mode the heavy transfer is copyFile, not FFmpeg)
+  const readrateRow = useLocalCopy ? null : db.prepare("SELECT value FROM settings WHERE key = 'perf_readrate'").get();
+  const readrate = readrateRow?.value || 'unlimited';
+
+  if (useLocalCopy) {
+    return encodeWithLocalCopy(job, { mediaId, filePath, codec, crf, preset, speed, useCuda, gpu, name, encodeExt, tempBase, gpuFallback });
+  } else {
+    return encodeInPlace(job, { mediaId, filePath, codec, crf, preset, speed, useCuda, gpu, readrate, name, encodeExt, gpuFallback });
+  }
+}
+
+// ── Mode 1: Local copy (remote worker nodes) ────────────────────────────────
+// Copies file locally, encodes + verifies locally, copies result back, then swaps.
+async function encodeWithLocalCopy(job, { mediaId, filePath, codec, crf, preset, speed, useCuda, gpu, name, encodeExt, tempBase, gpuFallback }) {
+  const workDir     = join(tempBase, job.id);
+  const localInput  = join(workDir, basename(filePath));
+  const localOutput = join(workDir, `${name}.encode${encodeExt}`);
+  const nasTemp     = join(dirname(filePath), `${name}.mediaflow-new${encodeExt}`);
+
+  await mkdir(workDir, { recursive: true });
+
+  try {
+    // Stage 1: Copy source from NAS to local (0 → 4%)
+    await job.updateProgress(1);
+    await copyFile(filePath, localInput);
+    await job.updateProgress(4);
+
+    // Stage 2: Encode locally (4 → 78%)
+    await encodeFile({
+      input: localInput,
+      output: localOutput,
+      codec, crf, preset, speed, useCuda, gpu, readrate: undefined,
+      jobId: job.id,
+      onProgress: async (pct) => {
+        await job.updateProgress(4 + Math.round(pct * 0.74));
+      }
+    });
+    await job.updateProgress(78);
+
+    // Stage 3: Verify local encoded output (78 → 88%) — verify is shorter here vs in-place since output is small/local
+    const verify = await verifyFile(localOutput, {
+      onProgress: async (pct) => { await job.updateProgress(78 + Math.round(pct * 0.10)); }
+    });
+
+    if (verify.status === 'corrupt') {
+      throw new Error(
+        `Encoded file failed verification (${verify.errors.slice(0, 2).join('; ')}). ` +
+        `Original on NAS is untouched.`
+      );
+    }
+    await job.updateProgress(88);
+
+    // Stage 4: Copy verified output back to NAS with a temp name (88 → 95%)
+    await copyFile(localOutput, nasTemp);
+    await job.updateProgress(95);
+
+    // Stage 5: Wait for file to be free, then atomically replace original (95 → 100%)
+    // rename() on Linux atomically replaces the target — no window where the file is absent.
+    // Any process that already has the original open keeps its fd valid until it closes.
+    await waitForFileFree(filePath, job);
+    await rename(nasTemp, filePath);
+
+    db.prepare(`
+      UPDATE media_files
+      SET scanned_at = NULL, quality_score = NULL, quality_notes = '[]', verified = 0, verify_status = NULL
+      WHERE id = ?
+    `).run(mediaId);
+
+    await notifyPlex(filePath);
+
+    await job.updateProgress(100);
+    return { codec, verifyStatus: verify.status, outputPath: filePath, gpuFallback };
+
+  } finally {
+    // Always clean up local temp dir, even on failure
+    await rm(workDir, { recursive: true, force: true }).catch(() => {});
+
+    // If we failed before completing the swap, remove the NAS temp file if it exists
+    await unlink(nasTemp).catch(() => {});
+  }
+}
+
+// ── Mode 2: In-place (server built-in worker, NAS files are local) ──────────
+// Encodes to a sibling temp file, verifies, then atomically replaces original.
+async function encodeInPlace(job, { mediaId, filePath, codec, crf, preset, speed, useCuda, gpu, readrate, name, encodeExt, gpuFallback }) {
+  const tempPath = join(dirname(filePath), `${name}.mediaflow-encode${encodeExt}`);
+
+  // Stage 1: Encode (0 → 70%)
+  await encodeFile({
+    input: filePath,
+    output: tempPath,
+    codec, crf, preset, speed, useCuda, gpu, readrate,
+    jobId: job.id,
+    onProgress: async (pct) => {
+      await job.updateProgress(Math.round(pct * 0.70));
+    }
+  });
+  await job.updateProgress(70);
+
+  // Stage 2: Verify (70 → 95%) — wide range so the bar ticks visibly during long verifies
+  const verify = await verifyFile(tempPath, {
+    onProgress: async (pct) => { await job.updateProgress(70 + Math.round(pct * 0.25)); }
+  });
+
+  if (verify.status === 'corrupt') {
+    // Leave temp file for inspection; original is untouched
+    throw new Error(
+      `Encoded file failed verification (${verify.errors.slice(0, 2).join('; ')}). ` +
+      `Original untouched. Temp file: ${tempPath}`
+    );
+  }
+  await job.updateProgress(95);
+
+  // Stage 3: Wait for file to be free, then atomically replace original (90 → 100%)
+  // rename() on Linux atomically replaces the target — no window where the file is absent.
+  // Any process that already has the original open keeps its fd valid until it closes.
+  await waitForFileFree(filePath, job);
+  await rename(tempPath, filePath);
+
+  db.prepare(`
+    UPDATE media_files
+    SET scanned_at = NULL, quality_score = NULL, quality_notes = '[]', verified = 0, verify_status = NULL
+    WHERE id = ?
+  `).run(mediaId);
+
+  await notifyPlex(filePath);
+
+  await job.updateProgress(100);
+  return { codec, verifyStatus: verify.status, outputPath: filePath, gpuFallback };
+}

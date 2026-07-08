@@ -1,0 +1,302 @@
+import { useEffect, useState, useRef, useCallback } from 'react';
+import {
+  Clock, CheckCircle2, XCircle, Loader2, ListOrdered,
+  Cpu, ScanLine, Volume2, Subtitles, Film, Trash2, RefreshCw, Globe, Wrench, Flame
+} from 'lucide-react';
+import { jobs as jobsApi } from '../lib/api.js';
+import { formatBytes, timeAgo, cn } from '../lib/utils.js';
+import socket from '../lib/socket.js';
+
+const TYPE_META = {
+  scan:               { label: 'Scan',           icon: Film,      color: 'bg-blue-500/20 text-blue-300'    },
+  encode:             { label: 'Encode',          icon: Cpu,       color: 'bg-indigo-500/20 text-indigo-300'},
+  verify:             { label: 'Verify',          icon: ScanLine,  color: 'bg-green-500/20 text-green-300'  },
+  'audio-remove':     { label: 'Audio Remove',    icon: Volume2,   color: 'bg-amber-500/20 text-amber-300'  },
+  'subtitle-extract': { label: 'Extract Sub',     icon: Subtitles, color: 'bg-cyan-500/20 text-cyan-300'    },
+  'subtitle-burn':    { label: 'Burn Subtitles',  icon: Flame,     color: 'bg-orange-500/20 text-orange-300'},
+  'foreign-scan':     { label: 'Foreign Scan',    icon: Globe,     color: 'bg-purple-500/20 text-purple-300'},
+  'audio-patch':      { label: 'Audio Patch',     icon: Wrench,    color: 'bg-teal-500/20 text-teal-300'    },
+  'subtitle-remove':  { label: 'Subtitle Remove', icon: Subtitles, color: 'bg-red-500/20 text-red-300'      },
+  'track-remove':     { label: 'Remove Tracks',   icon: Trash2,    color: 'bg-red-500/20 text-red-300'      },
+};
+
+function formatEta(seconds) {
+  if (!seconds || seconds <= 0) return null;
+  if (seconds < 60) return `${Math.round(seconds)}s left`;
+  if (seconds < 3600) return `${Math.round(seconds / 60)}m left`;
+  return `${Math.round(seconds / 3600)}h left`;
+}
+
+// Stage labels derived from progress %; boundaries match server/src/processors/encode.js
+function stageLabel(job) {
+  const p = job.progress ?? 0;
+  if (job.type === 'encode') {
+    if (p < 70) return 'Encoding';
+    if (p < 95) return 'Verifying';
+    return 'Finalizing';
+  }
+  if (job.type === 'subtitle-burn') {
+    if (p < 80) return 'Burning subtitles';
+    if (p < 95) return 'Verifying';
+    return 'Finalizing';
+  }
+  if (job.type === 'track-remove') {
+    if (p < 90) return 'Removing tracks';
+    return 'Finalizing';
+  }
+  return TYPE_META[job.type]?.label || 'Working';
+}
+
+export default function Jobs() {
+  const [jobs, setJobs] = useState([]);
+  const [total, setTotal] = useState(0);
+  const [tab, setTab] = useState('active');
+  const [loading, setLoading] = useState(false);
+  const startTimesRef = useRef({});
+
+  const fetchJobs = useCallback((status) => {
+    setLoading(true);
+    const params = status === 'all' ? { limit: 100 } : { status, limit: 100 };
+    jobsApi.list(params)
+      .then(r => { setJobs(r.data); setTotal(r.total); })
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, []);
+
+  useEffect(() => {
+    fetchJobs(tab === 'history' ? undefined : tab === 'all' ? undefined : tab);
+
+    function onActive({ jobId }) {
+      startTimesRef.current[jobId] = Date.now();
+      setJobs(prev => prev.map(j => j.id === jobId ? { ...j, status: 'active' } : j));
+    }
+    function onProgress({ jobId, progress }) {
+      setJobs(prev => prev.map(j => {
+        if (j.id !== jobId) return j;
+        const startMs = startTimesRef.current[jobId];
+        let eta = null;
+        if (startMs && progress > 0 && progress < 100) {
+          const elapsed = (Date.now() - startMs) / 1000;
+          eta = (elapsed / progress) * (100 - progress);
+        }
+        return { ...j, progress, status: 'active', _eta: eta };
+      }));
+    }
+    function onCompleted({ jobId }) {
+      setJobs(prev => prev.map(j => j.id === jobId ? { ...j, status: 'completed', progress: 100, _eta: null } : j));
+    }
+    function onFailed({ jobId, error }) {
+      setJobs(prev => prev.map(j => j.id === jobId ? { ...j, status: 'failed', error, _eta: null } : j));
+    }
+
+    socket.on('job:active',    onActive);
+    socket.on('job:progress',  onProgress);
+    socket.on('job:completed', onCompleted);
+    socket.on('job:failed',    onFailed);
+
+    return () => {
+      socket.off('job:active',    onActive);
+      socket.off('job:progress',  onProgress);
+      socket.off('job:completed', onCompleted);
+      socket.off('job:failed',    onFailed);
+    };
+  }, [tab, fetchJobs]);
+
+  async function cancelJob(id) {
+    try {
+      await jobsApi.cancel(id);
+      setJobs(prev => prev.map(j => j.id === id ? { ...j, status: 'failed', error: 'Cancelled by user' } : j));
+    } catch (err) {
+      alert(err.response?.data?.error || 'Cannot cancel this job');
+    }
+  }
+
+  // Split into sections
+  const active   = jobs.filter(j => j.status === 'active');
+  const pending  = jobs.filter(j => j.status === 'pending');
+  const done     = jobs.filter(j => j.status === 'completed' || j.status === 'failed');
+
+  const TAB_COUNTS = {
+    active:  active.length + pending.length,
+    history: done.length,
+    all:     jobs.length
+  };
+
+  return (
+    <div className="p-6 space-y-5">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-xl font-bold text-text-primary">Jobs</h1>
+          <p className="text-text-secondary text-sm mt-0.5">{total.toLocaleString()} total jobs</p>
+        </div>
+        <button
+          onClick={() => fetchJobs(tab)}
+          className="flex items-center gap-2 px-3 py-2 bg-surface-700 hover:bg-surface-600 text-text-secondary hover:text-text-primary rounded-lg text-sm transition-colors"
+        >
+          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+          Refresh
+        </button>
+      </div>
+
+      {/* Tabs */}
+      <div className="flex gap-1 bg-surface-800 border border-border rounded-lg p-1 w-fit">
+        {[
+          { key: 'active',  label: 'Active & Queued' },
+          { key: 'history', label: 'History' },
+          { key: 'all',     label: 'All' }
+        ].map(t => (
+          <button
+            key={t.key}
+            onClick={() => setTab(t.key)}
+            className={cn(
+              'flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium transition-colors',
+              tab === t.key ? 'bg-indigo-600 text-white' : 'text-text-secondary hover:text-text-primary'
+            )}
+          >
+            {t.label}
+            {TAB_COUNTS[t.key] > 0 && (
+              <span className={cn('px-1.5 py-0.5 rounded-full text-xs', tab === t.key ? 'bg-white/20' : 'bg-surface-700')}>{TAB_COUNTS[t.key]}</span>
+            )}
+          </button>
+        ))}
+      </div>
+
+      {jobs.length === 0 && !loading ? (
+        <div className="bg-surface-800 border border-border rounded-xl p-12 text-center">
+          <ListOrdered className="mx-auto mb-3 text-text-muted" size={36} />
+          <p className="text-text-muted text-sm">No jobs yet. Encode or scan a file to get started.</p>
+        </div>
+      ) : (
+        <div className="space-y-5">
+          {/* Active jobs */}
+          {(tab === 'active' || tab === 'all') && active.length > 0 && (
+            <Section title="Running" count={active.length}>
+              {active.map(job => <JobCard key={job.id} job={job} onCancel={cancelJob} />)}
+            </Section>
+          )}
+
+          {/* Queued jobs */}
+          {(tab === 'active' || tab === 'all') && pending.length > 0 && (
+            <Section title="Queued" count={pending.length}>
+              {pending.map(job => <JobCard key={job.id} job={job} onCancel={cancelJob} />)}
+            </Section>
+          )}
+
+          {/* History */}
+          {(tab === 'history' || tab === 'all') && done.length > 0 && (
+            <Section title="History" count={done.length}>
+              {done.map(job => <JobCard key={job.id} job={job} onCancel={cancelJob} compact />)}
+            </Section>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Section({ title, count, children }) {
+  return (
+    <div>
+      <h2 className="text-text-secondary text-xs uppercase tracking-wider font-medium mb-2 flex items-center gap-2">
+        {title}
+        <span className="px-1.5 py-0.5 bg-surface-700 rounded text-text-muted">{count}</span>
+      </h2>
+      <div className="space-y-2">{children}</div>
+    </div>
+  );
+}
+
+function JobCard({ job, onCancel, compact }) {
+  const meta = TYPE_META[job.type] || { label: job.type, icon: ListOrdered, color: 'bg-surface-700 text-text-secondary' };
+  const Icon = meta.icon;
+
+  const statusIcons = {
+    completed: <CheckCircle2 size={15} className="text-green-400" />,
+    active:    <Loader2 size={15} className="text-indigo-400 animate-spin" />,
+    failed:    <XCircle size={15} className="text-red-400" />,
+    pending:   <Clock size={15} className="text-amber-400" />
+  };
+
+  const filePath  = job.data?.filePath || job.data?.path || '';
+  const fileName  = filePath.split('/').pop() || job.id.slice(0, 16);
+  const canCancel = ['pending', 'active', 'failed'].includes(job.status) && job.status !== 'completed';
+
+  const gpuBadge = job.type === 'encode' ? (
+    job.result?.gpuFallback
+      ? <span className="px-1.5 py-0.5 rounded text-xs font-medium bg-amber-500/20 text-amber-300">CPU Fallback</span>
+      : job.data?.useCuda
+        ? <span className="px-1.5 py-0.5 rounded text-xs font-medium bg-indigo-500/20 text-indigo-300">GPU</span>
+        : <span className="px-1.5 py-0.5 rounded text-xs font-medium bg-surface-700 text-text-muted">CPU</span>
+  ) : null;
+
+  return (
+    <div className={cn('bg-surface-800 border border-border rounded-xl transition-colors', compact ? 'p-3' : 'p-4')}>
+      <div className="flex items-start gap-3">
+        <div className="mt-0.5 flex-shrink-0">{statusIcons[job.status] || statusIcons.pending}</div>
+
+        <div className="flex-1 min-w-0">
+          {/* Top row: type badge + status + time */}
+          <div className="flex items-center gap-2 mb-1 flex-wrap">
+            <span className={cn('flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium', meta.color)}>
+              <Icon size={10} />{meta.label}
+            </span>
+            <span className="text-text-muted text-xs capitalize">{job.status}</span>
+            {job.data?.codec && (
+              <span className="text-text-muted text-xs">→ {job.data.codec.toUpperCase()}</span>
+            )}
+            {gpuBadge}
+            <span className="text-text-muted text-xs ml-auto whitespace-nowrap">{timeAgo(job.created_at)}</span>
+          </div>
+
+          {/* Filename */}
+          <p className="text-text-primary text-sm font-medium truncate" title={filePath}>{fileName}</p>
+
+          {/* Progress bar for active jobs */}
+          {job.status === 'active' && (
+            <div className="mt-3">
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-indigo-300 font-medium">{stageLabel(job)}</span>
+                <span className="text-text-muted">
+                  {job.progress}%{job._eta && <span className="text-indigo-400 ml-2">{formatEta(job._eta)}</span>}
+                </span>
+              </div>
+              <div className="w-full bg-surface-700 rounded-full h-2">
+                <div className="progress-animated h-2 rounded-full transition-all duration-300" style={{ width: `${job.progress}%` }} />
+              </div>
+            </div>
+          )}
+
+          {/* Completed encode: show result */}
+          {job.status === 'completed' && job.result && !compact && (
+            <div className="mt-2 flex items-center gap-2 text-xs text-text-muted">
+              {job.result.codec && <span>Encoded to {job.result.codec.toUpperCase()}</span>}
+              {job.result.scanned && <span>Scanned {job.result.scanned}/{job.result.total} files</span>}
+              {job.result.language && <span>Extracted {job.result.language.toUpperCase()} subtitle</span>}
+            </div>
+          )}
+
+          {/* Error */}
+          {job.status === 'failed' && job.error && (
+            <p className="mt-1.5 text-red-400 text-xs bg-red-500/10 rounded px-2 py-1 border border-red-500/20 truncate">{job.error}</p>
+          )}
+
+          {/* Worker */}
+          {job.worker_id && !compact && (
+            <p className="mt-1 text-text-muted text-xs">Worker: {job.worker_id.slice(0, 12)}…</p>
+          )}
+        </div>
+
+        {/* Cancel button */}
+        {canCancel && (
+          <button
+            onClick={() => onCancel(job.id)}
+            title="Cancel job"
+            className="p-1.5 text-text-muted hover:text-red-400 hover:bg-red-500/10 rounded transition-colors flex-shrink-0"
+          >
+            <Trash2 size={13} />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

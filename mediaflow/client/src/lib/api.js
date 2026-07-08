@@ -1,0 +1,81 @@
+import axios from 'axios';
+
+const api = axios.create({ baseURL: '/api' });
+
+export const libraries = {
+  list: () => api.get('/libraries').then(r => r.data),
+  add: (data) => api.post('/libraries', data).then(r => r.data),
+  remove: (id) => api.delete(`/libraries/${id}`).then(r => r.data),
+  scan: (id) => api.post(`/libraries/${id}/scan`).then(r => r.data)
+};
+
+export const media = {
+  list: (params) => api.get('/media', { params }).then(r => r.data),
+  get: (id) => api.get(`/media/${id}`).then(r => r.data),
+  stats: () => api.get('/media/stats').then(r => r.data),
+  qualityReport: () => api.get('/media/quality-report').then(r => r.data),
+  audioSubtitleReport: () => api.get('/media/audio-subtitle-report').then(r => r.data),
+  verifyReport:  (params) => api.get('/media/verify-report', { params }).then(r => r.data),
+  foreignReport: (params) => api.get('/media/foreign-report', { params }).then(r => r.data),
+  encodeEstimate: (id, params) => api.get(`/media/${id}/encode-estimate`, { params }).then(r => r.data),
+  rescan: (id) => api.post(`/media/${id}/rescan`).then(r => r.data)
+};
+
+export const naming = {
+  preview: (data) => api.post('/naming/preview', data).then(r => r.data),
+  apply:   (data) => api.post('/naming/apply', data).then(r => r.data),
+  log:     ()     => api.get('/naming/log').then(r => r.data),
+  undo:    (batchId) => api.post(`/naming/undo/${batchId}`).then(r => r.data)
+};
+
+export const settings = {
+  get:        () => api.get('/settings').then(r => r.data),
+  save:       (data) => api.put('/settings', data).then(r => r.data),
+  aiStatus:   () => api.get('/settings/ai-status').then(r => r.data),
+  plexStatus: (url, token) => api.get('/settings/plex-status', { params: { url, token } }).then(r => r.data),
+  gpus:       () => api.get('/settings/gpus').then(r => r.data),
+  arrTest:    (type) => api.get('/settings/arr-test', { params: { type } }).then(r => r.data)
+};
+
+export const jobs = {
+  list: (params) => api.get('/jobs', { params }).then(r => r.data),
+  get: (id) => api.get(`/jobs/${id}`).then(r => r.data),
+  queueStats: () => api.get('/jobs/queue-stats').then(r => r.data),
+  encode: (data) => api.post('/jobs/encode', data).then(r => r.data),
+  verify: (data) => api.post('/jobs/verify', data).then(r => r.data),
+  scan: (data) => api.post('/jobs/scan', data).then(r => r.data),
+  audioRemove: (data) => api.post('/jobs/audio-remove', data).then(r => r.data),
+  subtitleExtract: (data) => api.post('/jobs/subtitle-extract', data).then(r => r.data),
+  subtitleRemove: (data) => api.post('/jobs/subtitle-remove', data).then(r => r.data),
+  trackRemove: (data) => api.post('/jobs/track-remove', data).then(r => r.data),
+  cancel: (id) => api.delete(`/jobs/${id}`).then(r => r.data),
+  foreignScan:  (data) => api.post('/jobs/foreign-scan', data).then(r => r.data),
+  subtitleBurn: (data) => api.post('/jobs/subtitle-burn', data).then(r => r.data)
+};
+
+export const audiotools = {
+  preview:     (data) => api.post('/audiotools/preview', data).then(r => r.data),
+  applyBulk:   (data) => api.post('/audiotools/apply-bulk', data).then(r => r.data),
+  applySingle: (data) => api.post('/audiotools/apply-single', data).then(r => r.data),
+  languages:   ()     => api.get('/audiotools/languages').then(r => r.data)
+};
+
+export const workers = {
+  list: () => api.get('/workers').then(r => r.data)
+};
+
+export const services = {
+  list:   (type) => api.get('/services', { params: type ? { type } : {} }).then(r => r.data),
+  add:    (data) => api.post('/services', data).then(r => r.data),
+  update: (id, data) => api.put(`/services/${id}`, data).then(r => r.data),
+  remove: (id) => api.delete(`/services/${id}`).then(r => r.data),
+  test:   (id) => api.post(`/services/${id}/test`).then(r => r.data),
+};
+
+export const browse = {
+  dirs: (path) => api.get('/browse', { params: { path } }).then(r => r.data)
+};
+
+export const health = () => api.get('/health').then(r => r.data);
+
+export default api;

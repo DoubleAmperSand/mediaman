@@ -1,0 +1,461 @@
+import { execFile, spawn } from 'child_process';
+import { promisify } from 'util';
+import { existsSync, readdirSync, readFileSync, unlinkSync } from 'fs';
+import { extname, dirname, basename, join } from 'path';
+import { tmpdir } from 'os';
+
+const execFileAsync = promisify(execFile);
+
+// Resolve ffmpeg/ffprobe:
+//   1. FFMPEG_PATH / FFPROBE_PATH env vars (set in worker containers)
+//   2. /workspace/bin — dev environment persistent binary
+//   3. system PATH fallback (production: apt-installed ffmpeg with NVENC)
+const BIN_DIR = '/workspace/bin';
+const FFMPEG  = process.env.FFMPEG_PATH  || (existsSync(`${BIN_DIR}/ffmpeg`)  ? `${BIN_DIR}/ffmpeg`  : 'ffmpeg');
+const FFPROBE = process.env.FFPROBE_PATH || (existsSync(`${BIN_DIR}/ffprobe`) ? `${BIN_DIR}/ffprobe` : 'ffprobe');
+
+// Cached NVENC availability — probed once at first use
+let _nvencAvailable = null;
+export async function checkNvencAvailable() {
+  if (_nvencAvailable !== null) return _nvencAvailable;
+  try {
+    await execFileAsync(FFMPEG, [
+      '-hide_banner', '-f', 'lavfi', '-i', 'nullsrc=s=320x240:d=0.1',
+      '-frames:v', '1', '-c:v', 'hevc_nvenc', '-f', 'null', '-'
+    ], { timeout: 10000 });
+    _nvencAvailable = true;
+  } catch {
+    _nvencAvailable = false;
+  }
+  return _nvencAvailable;
+}
+
+const VIDEO_EXTENSIONS = new Set([
+  '.mkv', '.mp4', '.avi', '.mov', '.wmv', '.m4v',
+  '.ts', '.m2ts', '.mpg', '.mpeg', '.flv', '.webm', '.rmvb'
+]);
+
+const SUBTITLE_EXTENSIONS = new Set(['.srt', '.ass', '.ssa', '.vtt', '.sub', '.idx']);
+
+export function isVideoFile(filePath) {
+  return VIDEO_EXTENSIONS.has(extname(filePath).toLowerCase());
+}
+
+export async function probeFile(filePath) {
+  const { stdout } = await execFileAsync(FFPROBE, [
+    '-v', 'quiet',
+    '-print_format', 'json',
+    '-show_streams',
+    '-show_format',
+    filePath
+  ]);
+  const data = JSON.parse(stdout);
+  const fmt = data.format || {};
+  const streams = data.streams || [];
+
+  const videoStream = streams.find(s => s.codec_type === 'video');
+  const audioStreams = streams.filter(s => s.codec_type === 'audio');
+  const subtitleStreams = streams.filter(s => s.codec_type === 'subtitle');
+
+  let fps = null;
+  if (videoStream?.r_frame_rate) {
+    const [n, d] = videoStream.r_frame_rate.split('/').map(Number);
+    fps = d > 0 ? Math.round((n / d) * 100) / 100 : null;
+  }
+
+  const isHDR = videoStream?.color_transfer
+    ? ['smpte2084', 'arib-std-b67', 'smpte428'].includes(videoStream.color_transfer)
+    : false;
+
+  const dir = dirname(filePath);
+  const nameBase = basename(filePath, extname(filePath));
+  const externalSubs = [];
+  try {
+    const files = readdirSync(dir);
+    for (const f of files) {
+      if (SUBTITLE_EXTENSIONS.has(extname(f).toLowerCase()) && f.startsWith(nameBase)) {
+        externalSubs.push(f);
+      }
+    }
+  } catch (_) {}
+
+  return {
+    duration: parseFloat(fmt.duration) || 0,
+    size: parseInt(fmt.size) || 0,
+    bitrate: Math.round((parseInt(fmt.bit_rate) || 0) / 1000),
+    _rawStreams: streams,
+    video: videoStream ? {
+      codec: videoStream.codec_name,
+      width: videoStream.width,
+      height: videoStream.height,
+      fps,
+      hdr: isHDR,
+      profile: videoStream.profile
+    } : null,
+    audioTracks: audioStreams.map((s, i) => ({
+      index: i,
+      codec: s.codec_name,
+      channels: s.channels,
+      language: s.tags?.language || 'und',
+      title: s.tags?.title || null,
+      bitrate: Math.round((parseInt(s.bit_rate) || 0) / 1000)
+    })),
+    subtitleTracks: subtitleStreams.map((s, i) => ({
+      index: i,
+      codec: s.codec_name,
+      language: s.tags?.language || 'und',
+      title: s.tags?.title || null
+    })),
+    externalSubtitles: externalSubs
+  };
+}
+
+// jobId → ffmpeg pid, so the cancel endpoint can kill the process
+export const activeEncodes = new Map();
+
+export function encodeFile({ input, output, codec, preset, speed, crf, useCuda, gpu, readrate, onProgress, jobId }) {
+  // gpu is a numeric index (0, 1, 2…); undefined means "let the driver decide"
+  const gpuIndex = gpu != null ? parseInt(gpu) : null;
+  const hwaccel = useCuda
+    ? ['-hwaccel', 'cuda', ...(gpuIndex != null ? ['-hwaccel_device', String(gpuIndex)] : [])]
+    : [];
+
+  const codecMap = {
+    h264: useCuda ? 'h264_nvenc' : 'libx264',
+    h265: useCuda ? 'hevc_nvenc' : 'libx265',
+    av1:  useCuda ? 'av1_nvenc'  : 'libaom-av1'
+  };
+
+  // GPU presets use Nvidia p1-p7 scale; CPU uses ultrafast→veryslow
+  const encoderArgs = useCuda
+    ? ['-c:v', codecMap[codec], '-preset', speed || 'p4', '-cq', String(crf || 23),
+       ...(gpuIndex != null ? ['-gpu', String(gpuIndex)] : [])]
+    : ['-c:v', codecMap[codec], '-preset', speed || 'medium', '-crf', String(crf || 23)];
+
+  // -readrate limits how fast FFmpeg reads the source (input option, must go before -i)
+  const readrateArgs = (readrate && readrate !== 'unlimited') ? ['-readrate', readrate] : [];
+
+  const args = [
+    ...hwaccel,
+    ...readrateArgs,
+    '-i', input,
+    ...encoderArgs,
+    '-c:a', 'copy',
+    '-c:s', 'copy',
+    '-progress', 'pipe:1',
+    '-y',
+    output
+  ];
+
+  return new Promise((resolve, reject) => {
+    const proc = spawn(FFMPEG, args);
+    if (jobId) activeEncodes.set(jobId, proc.pid);
+    let duration = 0;
+    const stderrLines = [];
+
+    proc.stdout.on('data', (chunk) => {
+      const text = chunk.toString();
+      const lines = text.split('\n');
+      const info = {};
+      for (const line of lines) {
+        const [k, v] = line.split('=');
+        if (k && v) info[k.trim()] = v.trim();
+      }
+      if (info.out_time_us && duration > 0) {
+        const elapsed = parseInt(info.out_time_us) / 1e6;
+        const pct = Math.min(100, Math.round((elapsed / duration) * 100));
+        onProgress?.(pct);
+      }
+    });
+
+    proc.stderr.on('data', (chunk) => {
+      const text = chunk.toString();
+      const m = text.match(/Duration: (\d+):(\d+):([\d.]+)/);
+      if (m) {
+        duration = parseInt(m[1]) * 3600 + parseInt(m[2]) * 60 + parseFloat(m[3]);
+      }
+      stderrLines.push(text);
+    });
+
+    proc.on('close', (code) => {
+      if (jobId) activeEncodes.delete(jobId);
+      if (code === 0) {
+        resolve({ output });
+      } else {
+        // Extract the most useful line from stderr for the error message
+        const stderr = stderrLines.join('');
+        const errorLine = stderr.split('\n')
+          .map(l => l.trim())
+          .filter(l => l && !l.startsWith('ffmpeg') && !l.startsWith('Input') && !l.startsWith('Stream') && !l.startsWith('Output'))
+          .pop() || `FFmpeg exited with code ${code}`;
+        reject(new Error(errorLine));
+      }
+    });
+  });
+}
+
+export async function verifyFile(filePath, { onProgress } = {}) {
+  let durationSec = null;
+  if (onProgress) {
+    try {
+      const { stdout } = await execFileAsync(FFPROBE, [
+        '-v', 'quiet', '-show_entries', 'format=duration', '-of', 'csv=p=0', filePath
+      ], { timeout: 10_000 });
+      const d = parseFloat(stdout.trim());
+      if (isFinite(d) && d > 0) durationSec = d;
+    } catch { /* keep null */ }
+  }
+
+  return new Promise((resolve) => {
+    const proc = spawn(FFMPEG, [
+      '-v', 'error',
+      '-i', filePath,
+      '-progress', 'pipe:1',
+      '-f', 'null', '-'
+    ]);
+
+    let stderrBuf = '';
+    let stdoutBuf = '';
+    const STDERR_LIMIT = 10 * 1024 * 1024;
+
+    proc.stderr.on('data', (chunk) => {
+      if (stderrBuf.length < STDERR_LIMIT) stderrBuf += chunk.toString();
+    });
+
+    proc.stdout.on('data', (chunk) => {
+      if (!onProgress || !durationSec) return;
+      stdoutBuf += chunk.toString();
+      const lines = stdoutBuf.split('\n');
+      stdoutBuf = lines.pop() || '';
+      for (const line of lines) {
+        const m = line.match(/^out_time_us=(\d+)/);
+        if (m) {
+          const pct = Math.min(100, (parseInt(m[1], 10) / 1_000_000 / durationSec) * 100);
+          onProgress(pct);
+        }
+      }
+    });
+
+    proc.on('error', (err) => resolve({ status: 'corrupt', errors: [err.message] }));
+    proc.on('close', () => {
+      const errors = stderrBuf.split('\n').filter(l => l.trim());
+      if (errors.length === 0) resolve({ status: 'ok', errors: [] });
+      else if (errors.some(e => /corrupt|invalid|error/i.test(e))) resolve({ status: 'corrupt', errors });
+      else resolve({ status: 'warning', errors });
+    });
+  });
+}
+
+// ── Playback Analysis ──────────────────────────────────────────────────────
+
+function parseRational(str) {
+  if (!str) return null;
+  const [n, d] = str.split('/').map(Number);
+  return (d && d > 0) ? n / d : null;
+}
+
+async function sampleFrameTimingCV(filePath, startSec, frameCount = 90) {
+  try {
+    const { stdout } = await execFileAsync(FFPROBE, [
+      '-ss', String(Math.floor(startSec)),
+      '-i', filePath,
+      '-select_streams', 'v:0',
+      '-show_frames',
+      '-show_entries', 'frame=best_effort_timestamp_time',
+      '-of', 'csv',
+      '-frames:v', String(frameCount),
+      '-v', 'quiet'
+    ], { maxBuffer: 2 * 1024 * 1024, timeout: 30_000 });
+
+    const timestamps = stdout.split('\n')
+      .filter(l => l.includes(',') && !l.includes('N/A'))
+      .map(l => parseFloat(l.split(',')[2]))
+      .filter(t => isFinite(t) && t >= 0)
+      .sort((a, b) => a - b);
+
+    if (timestamps.length < 10) return null;
+
+    const intervals = [];
+    for (let i = 1; i < timestamps.length; i++) {
+      const gap = timestamps[i] - timestamps[i - 1];
+      if (gap > 0.001 && gap < 0.5) intervals.push(gap);
+    }
+    if (intervals.length < 5) return null;
+
+    const mean = intervals.reduce((a, b) => a + b, 0) / intervals.length;
+    if (mean <= 0) return null;
+    const variance = intervals.reduce((a, b) => a + (b - mean) ** 2, 0) / intervals.length;
+    return Math.sqrt(variance) / mean;
+  } catch {
+    return null;
+  }
+}
+
+async function sampleBitrateRatio(filePath, startSec, windowSec = 30) {
+  try {
+    const { stdout } = await execFileAsync(FFPROBE, [
+      '-ss', String(Math.floor(startSec)),
+      '-t', String(windowSec),
+      '-i', filePath,
+      '-select_streams', 'v:0',
+      '-show_packets',
+      '-show_entries', 'packet=pts_time,size',
+      '-of', 'csv',
+      '-v', 'quiet'
+    ], { maxBuffer: 8 * 1024 * 1024, timeout: 60_000 });
+
+    const packets = stdout.split('\n')
+      .filter(l => l.includes(',') && !l.includes('N/A'))
+      .map(l => { const p = l.split(','); return { time: parseFloat(p[2]), size: parseInt(p[3]) }; })
+      .filter(p => isFinite(p.time) && p.size > 0);
+
+    if (packets.length < 20) return null;
+
+    const t0 = packets[0].time;
+    const buckets = {};
+    for (const p of packets) {
+      const b = Math.floor(p.time - t0);
+      if (b >= 0 && b < windowSec) buckets[b] = (buckets[b] || 0) + p.size;
+    }
+
+    const values = Object.values(buckets).filter(v => v > 0);
+    if (values.length < 3) return null;
+
+    const avg = values.reduce((a, b) => a + b, 0) / values.length;
+    return Math.min(...values) / avg;
+  } catch {
+    return null;
+  }
+}
+
+async function sampleBlockDetect(filePath, startSec, windowSec = 15) {
+  const tmpPath = join(tmpdir(), `mf_block_${Date.now()}_${Math.random().toString(36).slice(2)}.txt`);
+  try {
+    await execFileAsync(FFMPEG, [
+      '-ss', String(Math.floor(startSec)),
+      '-t', String(windowSec),
+      '-i', filePath,
+      '-vf', `fps=4,blockdetect,metadata=print:file=${tmpPath}`,
+      '-an', '-f', 'null', '-',
+      '-v', 'quiet'
+    ], { maxBuffer: 1024 * 1024, timeout: 120_000 });
+
+    const output = readFileSync(tmpPath, 'utf8');
+    const scores = [...output.matchAll(/lavfi\.block\.average=([\d.]+)/g)]
+      .map(m => parseFloat(m[1]))
+      .filter(isFinite);
+
+    return scores.length > 0 ? scores.reduce((a, b) => a + b, 0) / scores.length : null;
+  } catch {
+    return null;
+  } finally {
+    try { unlinkSync(tmpPath); } catch (_) {}
+  }
+}
+
+export async function analyzePlayback(filePath, { checkArtifacts = false } = {}, onProgress) {
+  const issues = [];
+
+  let probe;
+  try { probe = await probeFile(filePath); } catch { return { issues }; }
+
+  const duration = probe.duration || 0;
+  if (duration < 10) return { issues };
+
+  const videoStream = probe._rawStreams?.find(s => s.codec_type === 'video');
+  if (!videoStream) return { issues };
+
+  // ── Frame rate mismatch (instant) ────────────────────────────────────────
+  const declaredFps = parseRational(videoStream.r_frame_rate);
+  const avgFps      = parseRational(videoStream.avg_frame_rate);
+  if (declaredFps && avgFps && declaredFps > 1 && avgFps > 1) {
+    const diff = Math.abs(declaredFps - avgFps) / declaredFps;
+    if (diff > 0.10) {
+      issues.push({
+        type: 'framerate',
+        severity: diff > 0.25 ? 'error' : 'warning',
+        detail: `Declared ${declaredFps.toFixed(3)} fps but average is ${avgFps.toFixed(3)} fps — ${Math.round(diff * 100)}% mismatch (variable frame rate or dropped frames)`
+      });
+    }
+  }
+
+  onProgress?.(10);
+
+  // ── Sample points across the file ─────────────────────────────────────────
+  const skip   = Math.max(60, duration * 0.05); // skip first/last 5% or 60s
+  const usable = duration - 2 * skip;
+  if (usable < 30) { onProgress?.(100); return { issues }; }
+
+  const N = 5;
+  const pts = Array.from({ length: N }, (_, i) => skip + (usable * (i + 1)) / (N + 1));
+
+  const stutterResults  = [];
+  const bitrateResults  = [];
+  const progressPerStep = checkArtifacts ? 7 : 15;
+
+  for (let i = 0; i < pts.length; i++) {
+    const t = pts[i];
+    const [cv, ratio] = await Promise.all([
+      sampleFrameTimingCV(filePath, t, 90),
+      sampleBitrateRatio(filePath, t, 30)
+    ]);
+    if (cv    !== null) stutterResults.push({ cv, at: t });
+    if (ratio !== null) bitrateResults.push({ ratio, at: t });
+    onProgress?.(10 + (i + 1) * progressPerStep);
+  }
+
+  // ── Stutter assessment ────────────────────────────────────────────────────
+  if (stutterResults.length > 0) {
+    const worst = stutterResults.reduce((a, b) => b.cv > a.cv ? b : a);
+    if (worst.cv > 0.30) {
+      issues.push({ type: 'stutter', severity: 'error', at: worst.at,
+        detail: `Highly irregular frame timing (CV=${worst.cv.toFixed(2)}) — likely causes visible stuttering` });
+    } else if (worst.cv > 0.15) {
+      issues.push({ type: 'stutter', severity: 'warning', at: worst.at,
+        detail: `Irregular frame timing (CV=${worst.cv.toFixed(2)}) — may cause minor stuttering in some players` });
+    }
+  }
+
+  // ── Bitrate drop assessment ───────────────────────────────────────────────
+  if (bitrateResults.length > 0) {
+    const worst = bitrateResults.reduce((a, b) => b.ratio < a.ratio ? b : a);
+    if (worst.ratio < 0.05) {
+      issues.push({ type: 'bitrate_drop', severity: 'error', at: worst.at,
+        detail: `Severe bitrate collapse to ${Math.round(worst.ratio * 100)}% of average — significant quality drop expected` });
+    } else if (worst.ratio < 0.15) {
+      issues.push({ type: 'bitrate_drop', severity: 'warning', at: worst.at,
+        detail: `Bitrate drops to ${Math.round(worst.ratio * 100)}% of average — possible visible quality degradation` });
+    }
+  }
+
+  // ── Block artifact detection (optional) ──────────────────────────────────
+  if (checkArtifacts) {
+    const blockResults = [];
+    for (let i = 0; i < 3; i++) {
+      const score = await sampleBlockDetect(filePath, pts[i], 15);
+      if (score !== null) blockResults.push({ score, at: pts[i] });
+      onProgress?.(45 + (i + 1) * 17);
+    }
+
+    if (blockResults.length > 0) {
+      const worst = blockResults.reduce((a, b) => b.score > a.score ? b : a);
+      if (worst.score > 25) {
+        issues.push({ type: 'artifacts', severity: 'error', at: worst.at,
+          detail: `High blocking artifact level (${worst.score.toFixed(1)}) — pixelation likely visible` });
+      } else if (worst.score > 10) {
+        issues.push({ type: 'artifacts', severity: 'warning', at: worst.at,
+          detail: `Moderate blocking artifacts (${worst.score.toFixed(1)}) — may be visible in detail-heavy scenes` });
+      }
+    }
+  }
+
+  onProgress?.(100);
+  return { issues };
+}
+
+export function estimateSize(currentSizeMB, currentBitrate, targetBitrate, duration) {
+  const targetSizeMB = (targetBitrate * duration) / 8 / 1024;
+  const saving = currentSizeMB - targetSizeMB;
+  const pct = Math.round((saving / currentSizeMB) * 100);
+  return { targetSizeMB: Math.round(targetSizeMB), savingMB: Math.round(saving), savingPct: pct };
+}

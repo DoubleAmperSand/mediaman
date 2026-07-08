@@ -1,0 +1,174 @@
+import 'dotenv/config';
+import express from 'express';
+import cors from 'cors';
+import { createServer } from 'http';
+import { Server } from 'socket.io';
+import { join, dirname } from 'path';
+import { fileURLToPath } from 'url';
+import { existsSync } from 'fs';
+
+import db from './db/index.js';
+import librariesRouter from './api/libraries.js';
+import mediaRouter from './api/media.js';
+import jobsRouter from './api/jobs.js';
+import workersRouter from './api/workers.js';
+import namingRouter from './api/naming.js';
+import settingsRouter from './api/settings.js';
+import audiotoolsRouter from './api/audiotools.js';
+import browseRouter from './api/browse.js';
+import webhooksRouter from './api/webhooks.js';
+import servicesRouter from './api/services.js';
+import {
+  scanEvents, encodeEvents, verifyEvents, audioRemoveEvents,
+  subtitleExtEvents, foreignScanEvents, subtitleBurnEvents,
+  audioPatchEvents, subtitleRemoveEvents, trackRemoveEvents,
+  createQueueWorker, checkRedisConnection
+} from './jobs/queues.js';
+import { checkNvencAvailable } from './lib/ffmpeg.js';
+import { notify } from './lib/notifications.js';
+import { initScheduler } from './lib/scheduler.js';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const PORT = process.env.PORT || 3001;
+const app = express();
+const httpServer = createServer(app);
+
+const io = new Server(httpServer, {
+  cors: { origin: '*', methods: ['GET', 'POST'] }
+});
+
+app.use(cors());
+app.use(express.json());
+
+app.use('/api/libraries', librariesRouter);
+app.use('/api/media', mediaRouter);
+app.use('/api/jobs', jobsRouter);
+app.use('/api/workers', workersRouter);
+app.use('/api/naming', namingRouter);
+app.use('/api/settings', settingsRouter);
+app.use('/api/audiotools', audiotoolsRouter);
+app.use('/api/browse', browseRouter);
+app.use('/api/webhooks', webhooksRouter);
+app.use('/api/services', servicesRouter);
+
+app.get('/api/health', async (req, res) => {
+  const nvenc = await checkNvencAvailable();
+  res.json({ ok: true, time: new Date().toISOString(), nvenc });
+});
+
+// Serve built client in production
+const publicDir = join(__dirname, '..', 'public');
+if (existsSync(publicDir)) {
+  app.use(express.static(publicDir));
+  app.get('*', (req, res) => {
+    if (!req.path.startsWith('/api')) {
+      res.sendFile(join(publicDir, 'index.html'));
+    }
+  });
+}
+
+// BullMQ → Socket.io bridge
+function bridgeQueueEvents(events, type) {
+  events.on('progress', ({ jobId, data }) => {
+    const progress = typeof data === 'number' ? data : data?.progress ?? 0;
+    db.prepare('UPDATE jobs SET progress = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
+      .run(progress, jobId);
+    io.emit('job:progress', { jobId, type, progress });
+  });
+
+  events.on('completed', ({ jobId, returnvalue }) => {
+    db.prepare(`UPDATE jobs SET status = 'completed', progress = 100, result = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
+      .run(JSON.stringify(returnvalue), jobId);
+    io.emit('job:completed', { jobId, type, result: returnvalue });
+
+    const jobRow = db.prepare('SELECT data FROM jobs WHERE id = ?').get(jobId);
+    const jobData = jobRow ? JSON.parse(jobRow.data) : {};
+
+    if (type === 'encode') notify('encode_done', { ...jobData, result: returnvalue });
+    else if (type === 'scan') notify('scan_done', { ...jobData, result: returnvalue });
+  });
+
+  events.on('failed', ({ jobId, failedReason }) => {
+    db.prepare(`UPDATE jobs SET status = 'failed', error = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
+      .run(failedReason, jobId);
+    io.emit('job:failed', { jobId, type, error: failedReason });
+
+    const jobRow = db.prepare('SELECT data FROM jobs WHERE id = ?').get(jobId);
+    const jobData = jobRow ? JSON.parse(jobRow.data) : {};
+
+    if (type === 'encode') notify('encode_fail', { ...jobData, error: failedReason });
+    else if (type === 'verify') notify('verify_fail', { ...jobData, error: failedReason });
+    else notify('job_fail', { ...jobData, type, error: failedReason });
+  });
+
+  events.on('active', ({ jobId }) => {
+    db.prepare(`UPDATE jobs SET status = 'active', updated_at = CURRENT_TIMESTAMP WHERE id = ?`).run(jobId);
+    io.emit('job:active', { jobId, type });
+  });
+}
+
+bridgeQueueEvents(scanEvents, 'scan');
+bridgeQueueEvents(encodeEvents, 'encode');
+bridgeQueueEvents(verifyEvents, 'verify');
+bridgeQueueEvents(audioRemoveEvents, 'audio-remove');
+bridgeQueueEvents(subtitleExtEvents, 'subtitle-extract');
+bridgeQueueEvents(foreignScanEvents, 'foreign-scan');
+bridgeQueueEvents(subtitleBurnEvents, 'subtitle-burn');
+bridgeQueueEvents(audioPatchEvents, 'audio-patch');
+bridgeQueueEvents(subtitleRemoveEvents, 'subtitle-remove');
+bridgeQueueEvents(trackRemoveEvents, 'track-remove');
+
+// Built-in processors
+try {
+  const { default: scanProcessor }         = await import('./processors/scan.js');
+  const { default: encodeProcessor }       = await import('./processors/encode.js');
+  const { default: verifyProcessor }       = await import('./processors/verify.js');
+  const { default: audioRemoveProcessor }  = await import('./processors/audio-remove.js');
+  const { default: subtitleExtProcessor }  = await import('./processors/subtitle-extract.js');
+  const { default: foreignScanProcessor }  = await import('./processors/foreign-scan.js');
+  const { default: subtitleBurnProcessor } = await import('./processors/subtitle-burn.js');
+  const { default: audioPatchProcessor }   = await import('./processors/audio-patch.js');
+  const { default: subtitleRemoveProcessor } = await import('./processors/subtitle-remove.js');
+  const { default: trackRemoveProcessor }    = await import('./processors/track-remove.js');
+
+  const maxConcRow = db.prepare("SELECT value FROM settings WHERE key = 'perf_max_concurrent'").get();
+  const encConcurrency = Math.max(1, parseInt(maxConcRow?.value || '2'));
+
+  createQueueWorker('scan',             scanProcessor,          { concurrency: 1 });
+  createQueueWorker('encode',           encodeProcessor,        { concurrency: encConcurrency });
+  createQueueWorker('verify',           verifyProcessor,        { concurrency: 2 });
+  createQueueWorker('audio-remove',     audioRemoveProcessor,   { concurrency: 2 });
+  createQueueWorker('subtitle-extract', subtitleExtProcessor,   { concurrency: 2 });
+  createQueueWorker('foreign-scan',     foreignScanProcessor,   { concurrency: 2 });
+  createQueueWorker('subtitle-burn',    subtitleBurnProcessor,  { concurrency: 1 });
+  createQueueWorker('audio-patch',      audioPatchProcessor,    { concurrency: 2 });
+  createQueueWorker('subtitle-remove',  subtitleRemoveProcessor,{ concurrency: 2 });
+  // Concurrency 1: track-remove does an atomic rename over the original file.
+  // Serialising per queue guarantees two removals on the same file can't race.
+  createQueueWorker('track-remove',     trackRemoveProcessor,   { concurrency: 1 });
+  console.log('Built-in job processors active');
+} catch (err) {
+  console.log('Processors not loaded:', err.message);
+}
+
+initScheduler();
+
+io.on('connection', (socket) => {
+  console.log('Client connected:', socket.id);
+  socket.on('disconnect', () => console.log('Client disconnected:', socket.id));
+});
+
+// Verify Redis is reachable before accepting traffic
+const redis = await checkRedisConnection();
+if (!redis.ok) {
+  console.error(`\n❌  Cannot connect to Redis at ${redis.url}`);
+  console.error(`   ${redis.error}`);
+  console.error(`\n   If you have Redis running separately, set REDIS_URL in your environment.`);
+  console.error(`   To start a bundled Redis: docker compose --profile with-redis up -d\n`);
+  process.exit(1);
+}
+console.log(`Redis connected: ${redis.url}`);
+
+httpServer.listen(PORT, () => {
+  console.log(`MediaFlow server running on http://localhost:${PORT}`);
+});
