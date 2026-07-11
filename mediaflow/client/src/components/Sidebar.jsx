@@ -1,6 +1,6 @@
 import { NavLink } from 'react-router-dom';
 import {
-  LayoutDashboard, Film, BarChart3, Volume2, ListVideo, Server, Settings, Zap, ShieldCheck, Tag, Globe
+  LayoutDashboard, Film, BarChart3, Volume2, ListVideo, Server, Settings, ShieldCheck, Tag, Globe
 } from 'lucide-react';
 import { cn } from '../lib/utils.js';
 
@@ -21,9 +21,7 @@ export default function Sidebar() {
     <aside className="fixed left-0 top-0 h-screen h-[100dvh] w-56 bg-surface-950 border-r border-border flex flex-col z-20">
       {/* Logo */}
       <div className="flex items-center gap-2.5 px-5 py-5 border-b border-border">
-        <div className="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center flex-shrink-0">
-          <Zap size={16} className="text-white" />
-        </div>
+        <img src="/icon.svg" alt="MediaFlow" className="w-8 h-8 rounded-lg flex-shrink-0" />
         <div>
           <div className="text-text-primary font-semibold text-sm leading-tight">MediaFlow</div>
           <div className="text-text-muted text-xs">Media Manager</div>
