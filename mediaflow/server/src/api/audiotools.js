@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { v4 as uuidv4 } from 'uuid';
 import db from '../db/index.js';
-import { audioPatchQueue } from '../jobs/queues.js';
+import { audioPatchQueue, audioSyncQueue } from '../jobs/queues.js';
 
 const router = Router();
 
@@ -171,6 +171,46 @@ router.post('/apply-single', async (req, res) => {
     .run(jobId, 'audio-patch', 'pending', JSON.stringify(data));
 
   res.json({ jobId });
+});
+
+// POST /api/audiotools/fix-sync  — queue a sync-fix job for one file
+router.post('/fix-sync', async (req, res) => {
+  const { mediaId } = req.body;
+  if (!mediaId) return res.status(400).json({ error: 'mediaId required' });
+
+  const media = db.prepare('SELECT * FROM media_files WHERE id = ?').get(mediaId);
+  if (!media) return res.status(404).json({ error: 'Not found' });
+
+  const jobId = uuidv4();
+  const data  = { mediaId, filePath: media.path };
+
+  await audioSyncQueue.add('audio-sync', data, { jobId });
+  db.prepare('INSERT OR REPLACE INTO jobs (id, type, status, data) VALUES (?, ?, ?, ?)')
+    .run(jobId, 'audio-sync', 'pending', JSON.stringify(data));
+
+  res.json({ jobId });
+});
+
+// POST /api/audiotools/fix-sync-all  — queue sync-fix for every out-of-sync file
+router.post('/fix-sync-all', async (req, res) => {
+  const { library_id } = req.body;
+  let sql = 'SELECT id, path FROM media_files WHERE audio_sync_ok = 0';
+  const params = [];
+  if (library_id) { sql += ' AND library_id = ?'; params.push(library_id); }
+
+  const rows = db.prepare(sql).all(...params);
+  const jobStmt = db.prepare('INSERT OR REPLACE INTO jobs (id, type, status, data) VALUES (?, ?, ?, ?)');
+  let queued = 0;
+
+  for (const row of rows) {
+    const jobId = uuidv4();
+    const data  = { mediaId: row.id, filePath: row.path };
+    await audioSyncQueue.add('audio-sync', data, { jobId });
+    jobStmt.run(jobId, 'audio-sync', 'pending', JSON.stringify(data));
+    queued++;
+  }
+
+  res.json({ queued });
 });
 
 export default router;

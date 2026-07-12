@@ -31,6 +31,7 @@ try {
   const { default: foreignScanProcessor }  = await import('./processors/foreign-scan.js');
   const { default: subtitleBurnProcessor } = await import('./processors/subtitle-burn.js');
   const { default: audioPatchProcessor }   = await import('./processors/audio-patch.js');
+  const { default: audioSyncProcessor }    = await import('./processors/audio-sync.js');
 
   // Encode gets its own concurrency slot — it's the most resource-intensive job
   createQueueWorker('encode',           encodeProcessor,       { concurrency: 1 });
@@ -40,6 +41,7 @@ try {
   createQueueWorker('foreign-scan',     foreignScanProcessor,  { concurrency: 1 });
   createQueueWorker('subtitle-burn',    subtitleBurnProcessor, { concurrency: 1 });
   createQueueWorker('audio-patch',      audioPatchProcessor,   { concurrency: MAX_CONCURRENT });
+  createQueueWorker('audio-sync',       audioSyncProcessor,    { concurrency: 1 });
 
   console.log('Worker processors active — waiting for jobs');
 } catch (err) {

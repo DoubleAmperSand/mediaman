@@ -27,6 +27,7 @@ export const subtitleBurnQueue  = new Queue('subtitle-burn',    { connection });
 export const audioPatchQueue      = new Queue('audio-patch',       { connection });
 export const subtitleRemoveQueue  = new Queue('subtitle-remove',   { connection });
 export const trackRemoveQueue     = new Queue('track-remove',      { connection });
+export const audioSyncQueue       = new Queue('audio-sync',          { connection });
 
 export const scanEvents         = new QueueEvents('scan',             { connection });
 export const encodeEvents       = new QueueEvents('encode',           { connection });
@@ -38,6 +39,7 @@ export const subtitleBurnEvents = new QueueEvents('subtitle-burn',    { connecti
 export const audioPatchEvents        = new QueueEvents('audio-patch',      { connection });
 export const subtitleRemoveEvents    = new QueueEvents('subtitle-remove', { connection });
 export const trackRemoveEvents       = new QueueEvents('track-remove',    { connection });
+export const audioSyncEvents         = new QueueEvents('audio-sync',       { connection });
 
 export function createQueueWorker(queueName, processor, options = {}) {
   return new Worker(queueName, processor, {

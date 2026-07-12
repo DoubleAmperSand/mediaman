@@ -291,6 +291,7 @@ function labelForJobKey(key) {
   if (key === 'audio-patch') return 'Audio patch';
   if (key === 'encode' || key === 'encode-av1') return 'Encode';
   if (key === 'verify') return 'Verify';
+  if (key === 'audio-sync') return 'Audio sync fix';
   if (key.startsWith('sub-rm-')) return 'Subtitle removal';
   if (key.startsWith('audio-rm-')) return 'Audio removal';
   if (key.startsWith('sub-')) return 'Subtitle extract';

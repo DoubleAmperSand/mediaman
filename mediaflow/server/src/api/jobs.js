@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { v4 as uuidv4 } from 'uuid';
 import db from '../db/index.js';
-import { encodeQueue, verifyQueue, scanQueue, audioRemoveQueue, subtitleExtQueue, foreignScanQueue, subtitleBurnQueue, subtitleRemoveQueue, trackRemoveQueue, getQueueStats } from '../jobs/queues.js';
+import { encodeQueue, verifyQueue, scanQueue, audioRemoveQueue, subtitleExtQueue, foreignScanQueue, subtitleBurnQueue, subtitleRemoveQueue, trackRemoveQueue, audioSyncQueue, getQueueStats } from '../jobs/queues.js';
 import { activeEncodes } from '../lib/ffmpeg.js';
 
 const router = Router();
@@ -60,7 +60,7 @@ router.delete('/:id', async (req, res) => {
       activeEncodes.delete(req.params.id);
     }
 
-    const queueMap = { encode: encodeQueue, verify: verifyQueue, scan: scanQueue, 'audio-remove': audioRemoveQueue, 'subtitle-extract': subtitleExtQueue, 'foreign-scan': foreignScanQueue, 'subtitle-burn': subtitleBurnQueue, 'subtitle-remove': subtitleRemoveQueue, 'track-remove': trackRemoveQueue };
+    const queueMap = { encode: encodeQueue, verify: verifyQueue, scan: scanQueue, 'audio-remove': audioRemoveQueue, 'subtitle-extract': subtitleExtQueue, 'foreign-scan': foreignScanQueue, 'subtitle-burn': subtitleBurnQueue, 'subtitle-remove': subtitleRemoveQueue, 'track-remove': trackRemoveQueue, 'audio-sync': audioSyncQueue };
     const q = queueMap[job.type];
     if (q) {
       const j = await q.getJob(req.params.id);

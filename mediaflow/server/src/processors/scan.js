@@ -62,11 +62,11 @@ function detectAudioSync(probeData) {
 
   const vStart = parseFloat(videoStream.start_time || 0);
   const aStart = parseFloat(audioStream.start_time || 0);
-  const offset = Math.abs(aStart - vStart) * 1000; // ms
+  const signedOffset = (aStart - vStart) * 1000; // ms, positive = audio late
 
   return {
-    ok: offset < 250,  // >250ms is a noticeable sync problem
-    offset: Math.round(offset * 10) / 10
+    ok: Math.abs(signedOffset) < 250,
+    offset: Math.round(signedOffset * 10) / 10
   };
 }
 

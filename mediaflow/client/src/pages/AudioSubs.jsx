@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Volume2, Subtitles, AlertTriangle, CheckCircle2, ChevronRight, RefreshCw, Languages } from 'lucide-react';
-import { media as mediaApi } from '../lib/api.js';
+import { Volume2, Subtitles, AlertTriangle, CheckCircle2, ChevronRight, RefreshCw, Languages, Wrench } from 'lucide-react';
+import { media as mediaApi, audiotools } from '../lib/api.js';
 import { useJobComplete } from '../hooks/useJobEvents.js';
 import StatCard from '../components/StatCard.jsx';
 import MediaDetail from '../components/MediaDetail.jsx';
@@ -18,6 +18,13 @@ export default function AudioSubs() {
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState('multi-audio');
   const [selected, setSelected] = useState(null);
+  const [fixingSync, setFixingSync] = useState(false);
+  const [syncToast, setSyncToast] = useState(null);
+
+  function showSyncToast(msg) {
+    setSyncToast(msg);
+    setTimeout(() => setSyncToast(null), 4000);
+  }
 
   const fetchReport = useCallback(() => {
     setLoading(true);
@@ -28,7 +35,28 @@ export default function AudioSubs() {
   }, []);
 
   useEffect(() => { fetchReport(); }, [fetchReport]);
-  useJobComplete(['audio-remove', 'subtitle-extract', 'audio-patch', 'subtitle-remove'], fetchReport);
+  useJobComplete(['audio-remove', 'subtitle-extract', 'audio-patch', 'subtitle-remove', 'audio-sync'], fetchReport);
+
+  async function handleFixSync(file) {
+    try {
+      await audiotools.fixSync(file.id);
+      showSyncToast(`Sync fix queued for ${file.filename}`);
+    } catch (e) {
+      showSyncToast(`Error: ${e.response?.data?.error || e.message}`);
+    }
+  }
+
+  async function handleFixSyncAll() {
+    setFixingSync(true);
+    try {
+      const { queued } = await audiotools.fixSyncAll();
+      showSyncToast(`${queued} sync-fix job${queued !== 1 ? 's' : ''} queued — check the Jobs page`);
+    } catch (e) {
+      showSyncToast(`Error: ${e.response?.data?.error || e.message}`);
+    } finally {
+      setFixingSync(false);
+    }
+  }
 
   const files = report?.files || [];
   const multiAudio  = files.filter(f => f.audio_tracks.length > 1);
@@ -104,6 +132,16 @@ export default function AudioSubs() {
               {t.label}
             </button>
           ))}
+          {tab === 'sync' && syncIssues.length > 0 && (
+            <button
+              onClick={handleFixSyncAll}
+              disabled={fixingSync}
+              className="ml-auto flex items-center gap-1.5 px-3 py-1.5 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded text-xs font-medium transition-colors"
+            >
+              <Wrench size={12} />
+              {fixingSync ? 'Queuing…' : `Fix All (${syncIssues.length})`}
+            </button>
+          )}
         </div>
 
         <div className="overflow-x-auto">
@@ -113,7 +151,7 @@ export default function AudioSubs() {
             <>
               {tab === 'multi-audio'  && <FileTable files={multiAudio}  onSelect={f => setSelected({ file: f, tab: 'audio' })}     renderSub={f => <AudioBadges tracks={f.audio_tracks} />} emptyMsg="No files with multiple audio tracks" />}
               {tab === 'und-language' && <FileTable files={undLanguage} onSelect={f => setSelected({ file: f, tab: 'audio' })}     renderSub={f => <UndBadges tracks={f.audio_tracks} />}  emptyMsg="No audio tracks with undefined language" />}
-              {tab === 'sync'         && <FileTable files={syncIssues}  onSelect={f => setSelected({ file: f, tab: 'audio' })}     renderSub={f => <span className="text-amber-400 text-xs font-medium">{f.audio_sync_offset?.toFixed(1)} ms offset</span>} emptyMsg="No audio sync issues detected" />}
+              {tab === 'sync'         && <FileTable files={syncIssues}  onSelect={f => setSelected({ file: f, tab: 'audio' })} onFix={handleFixSync} renderSub={f => <SyncOffsetBadge offset={f.audio_sync_offset} />} emptyMsg="No audio sync issues detected" />}
               {tab === 'subtitles'    && <FileTable files={withSubs}    onSelect={f => setSelected({ file: f, tab: 'subtitles' })} renderSub={f => <SubBadges tracks={f.subtitle_tracks} external={f.external_subtitles} />} emptyMsg="No files with subtitle tracks found" />}
             </>
           )}
@@ -128,11 +166,25 @@ export default function AudioSubs() {
           onJobQueued={() => setSelected(null)}
         />
       )}
+
+      {syncToast && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-surface-800 border border-amber-500/40 text-text-primary text-sm rounded-lg shadow-xl px-4 py-3 flex items-center gap-2.5 max-w-lg">
+          <Wrench size={15} className="text-amber-400 flex-shrink-0" />
+          <span>{syncToast}</span>
+        </div>
+      )}
     </div>
   );
 }
 
-function FileTable({ files, onSelect, renderSub, emptyMsg }) {
+function SyncOffsetBadge({ offset }) {
+  if (offset == null) return <span className="text-amber-400 text-xs font-medium">offset unknown</span>;
+  const ms = Math.abs(offset).toFixed(1);
+  const dir = offset > 0 ? 'late' : 'early';
+  return <span className="text-amber-400 text-xs font-medium">{ms}ms {dir}</span>;
+}
+
+function FileTable({ files, onSelect, onFix, renderSub, emptyMsg }) {
   if (files.length === 0) {
     return (
       <div className="p-12 text-center">
@@ -163,8 +215,18 @@ function FileTable({ files, onSelect, renderSub, emptyMsg }) {
               <p className="text-text-muted text-xs font-mono truncate">{f.path}</p>
             </td>
             <td className="px-4 py-3">{renderSub(f)}</td>
-            <td className="px-4 py-3">
-              <ChevronRight size={14} className="text-text-muted" />
+            <td className="px-4 py-3 text-right">
+              {onFix ? (
+                <button
+                  onClick={e => { e.stopPropagation(); onFix(f); }}
+                  title="Fix audio sync"
+                  className="flex items-center gap-1 px-2 py-1 bg-amber-600/20 hover:bg-amber-500/30 text-amber-400 hover:text-amber-300 rounded text-xs font-medium transition-colors"
+                >
+                  <Wrench size={11} /> Fix
+                </button>
+              ) : (
+                <ChevronRight size={14} className="text-text-muted" />
+              )}
             </td>
           </tr>
         ))}

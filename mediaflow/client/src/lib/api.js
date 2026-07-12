@@ -57,7 +57,9 @@ export const audiotools = {
   preview:     (data) => api.post('/audiotools/preview', data).then(r => r.data),
   applyBulk:   (data) => api.post('/audiotools/apply-bulk', data).then(r => r.data),
   applySingle: (data) => api.post('/audiotools/apply-single', data).then(r => r.data),
-  languages:   ()     => api.get('/audiotools/languages').then(r => r.data)
+  languages:   ()     => api.get('/audiotools/languages').then(r => r.data),
+  fixSync:     (mediaId) => api.post('/audiotools/fix-sync', { mediaId }).then(r => r.data),
+  fixSyncAll:  (data = {}) => api.post('/audiotools/fix-sync-all', data).then(r => r.data)
 };
 
 export const workers = {

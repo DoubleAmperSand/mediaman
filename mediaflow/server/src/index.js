@@ -21,7 +21,7 @@ import servicesRouter from './api/services.js';
 import {
   scanEvents, encodeEvents, verifyEvents, audioRemoveEvents,
   subtitleExtEvents, foreignScanEvents, subtitleBurnEvents,
-  audioPatchEvents, subtitleRemoveEvents, trackRemoveEvents,
+  audioPatchEvents, subtitleRemoveEvents, trackRemoveEvents, audioSyncEvents,
   createQueueWorker, checkRedisConnection
 } from './jobs/queues.js';
 import { checkNvencAvailable } from './lib/ffmpeg.js';
@@ -117,6 +117,7 @@ bridgeQueueEvents(subtitleBurnEvents, 'subtitle-burn');
 bridgeQueueEvents(audioPatchEvents, 'audio-patch');
 bridgeQueueEvents(subtitleRemoveEvents, 'subtitle-remove');
 bridgeQueueEvents(trackRemoveEvents, 'track-remove');
+bridgeQueueEvents(audioSyncEvents, 'audio-sync');
 
 // Built-in processors
 try {
@@ -130,6 +131,7 @@ try {
   const { default: audioPatchProcessor }   = await import('./processors/audio-patch.js');
   const { default: subtitleRemoveProcessor } = await import('./processors/subtitle-remove.js');
   const { default: trackRemoveProcessor }    = await import('./processors/track-remove.js');
+  const { default: audioSyncProcessor }      = await import('./processors/audio-sync.js');
 
   const maxConcRow = db.prepare("SELECT value FROM settings WHERE key = 'perf_max_concurrent'").get();
   const encConcurrency = Math.max(1, parseInt(maxConcRow?.value || '2'));
@@ -143,9 +145,9 @@ try {
   createQueueWorker('subtitle-burn',    subtitleBurnProcessor,  { concurrency: 1 });
   createQueueWorker('audio-patch',      audioPatchProcessor,    { concurrency: 2 });
   createQueueWorker('subtitle-remove',  subtitleRemoveProcessor,{ concurrency: 2 });
-  // Concurrency 1: track-remove does an atomic rename over the original file.
-  // Serialising per queue guarantees two removals on the same file can't race.
+  // Concurrency 1: track-remove and audio-sync both do atomic renames over the original file.
   createQueueWorker('track-remove',     trackRemoveProcessor,   { concurrency: 1 });
+  createQueueWorker('audio-sync',       audioSyncProcessor,     { concurrency: 1 });
   console.log('Built-in job processors active');
 } catch (err) {
   console.log('Processors not loaded:', err.message);
