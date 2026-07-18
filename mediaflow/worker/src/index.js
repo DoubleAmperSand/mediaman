@@ -1,78 +1,579 @@
 import 'dotenv/config';
-import { Worker } from 'bullmq';
-import IORedis from 'ioredis';
+import { Worker }        from 'bullmq';
+import IORedis           from 'ioredis';
 import { v4 as uuidv4 } from 'uuid';
+import express           from 'express';
+import { existsSync }    from 'fs';
+import { networkInterfaces } from 'os';
+import { dirname, resolve }  from 'path';
+import { fileURLToPath }     from 'url';
+import { loadConfig, saveConfig } from './config.js';
+import { startDiscoveryListener } from './discovery.js';
 
-const REDIS_URL = process.env.REDIS_URL || 'redis://localhost:6379';
-const SERVER_URL = process.env.SERVER_URL || 'http://localhost:3001';
-const WORKER_NAME = process.env.WORKER_NAME || `worker-${uuidv4().slice(0, 8)}`;
-const HAS_GPU = process.env.HAS_GPU === 'true';
-const MAX_CONCURRENT = parseInt(process.env.MAX_CONCURRENT || '2');
+const __dirname = dirname(fileURLToPath(import.meta.url));
 const WORKER_ID = uuidv4();
+const startedAt = Date.now();
 
-const connection = new IORedis(REDIS_URL, { maxRetriesPerRequest: null });
+// ── Config ────────────────────────────────────────────────────────────────────
+let cfg = loadConfig();
+if (!cfg.workerName) cfg.workerName = `worker-${WORKER_ID.slice(0, 8)}`;
 
-// Register with server
+function getLocalIp() {
+  const nets = networkInterfaces();
+  for (const name of Object.keys(nets)) {
+    for (const net of nets[name]) {
+      if (net.family === 'IPv4' && !net.internal) return net.address;
+    }
+  }
+  return '127.0.0.1';
+}
+
+// ── Processor resolution ──────────────────────────────────────────────────────
+function findProcessorsPath() {
+  if (process.env.PROCESSORS_PATH && existsSync(process.env.PROCESSORS_PATH)) {
+    return process.env.PROCESSORS_PATH;
+  }
+  if (existsSync('/app/server/src/processors')) return '/app/server/src/processors';
+  const rel = resolve(__dirname, '../../server/src/processors');
+  if (existsSync(rel)) return rel;
+  throw new Error('Cannot locate processors directory');
+}
+
+async function loadProcessors() {
+  const base = findProcessorsPath();
+  const names = [
+    'scan', 'encode', 'verify', 'audio-remove', 'audio-sync',
+    'audio-patch', 'subtitle-extract', 'subtitle-burn',
+    'subtitle-remove', 'foreign-scan', 'track-remove'
+  ];
+  const processors = {};
+  for (const name of names) {
+    const path = `${base}/${name}.js`;
+    if (existsSync(path)) {
+      try {
+        const mod = await import(path);
+        processors[name] = mod.default;
+      } catch (e) {
+        console.warn(`Could not load processor ${name}:`, e.message);
+      }
+    } else {
+      console.warn(`Processor file not found: ${path}`);
+    }
+  }
+  return processors;
+}
+
+// ── State ────────────────────────────────────────────────────────────────────
+let connection     = null;
+let bullWorkers    = [];
+let registered     = false;
+let serverOnline   = false;
+let activeJobs     = new Set();
+let paused         = false;
+let discoveredServers = [];
+
+// ── Registration & heartbeat ─────────────────────────────────────────────────
 async function register() {
+  if (!cfg.serverUrl) return;
   try {
-    const res = await fetch(`${SERVER_URL}/api/workers/register`, {
-      method: 'POST',
+    const localIp = getLocalIp();
+    const res = await fetch(`${cfg.serverUrl}/api/workers/register`, {
+      method:  'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: WORKER_ID, name: WORKER_NAME, has_gpu: HAS_GPU, max_concurrent: MAX_CONCURRENT })
+      body: JSON.stringify({
+        id:            WORKER_ID,
+        name:          cfg.workerName,
+        host:          localIp,
+        has_gpu:       cfg.hasGpu,
+        max_concurrent:cfg.maxConcurrent,
+        control_url:   `http://${localIp}:${cfg.controlPort}`
+      })
     });
-    if (res.ok) console.log(`Registered as ${WORKER_NAME} (${WORKER_ID})`);
+    if (res.ok) {
+      registered   = true;
+      serverOnline = true;
+      console.log(`Registered as "${cfg.workerName}" (${WORKER_ID}) → ${cfg.serverUrl}`);
+    }
   } catch (err) {
-    console.error('Registration failed:', err.message);
-    setTimeout(register, 5000);
+    serverOnline = false;
+    console.warn('Registration failed:', err.message, '— retrying in 10s');
+    setTimeout(register, 10000);
   }
 }
 
-// Heartbeat
-async function heartbeat(currentJob = null) {
+async function heartbeat() {
+  if (!cfg.serverUrl || !registered) return;
+  const active = activeJobs.size > 0 ? [...activeJobs][0] : null;
+  const status = paused ? 'paused' : (active ? 'busy' : 'online');
   try {
-    await fetch(`${SERVER_URL}/api/workers/${WORKER_ID}/heartbeat`, {
-      method: 'PUT',
+    await fetch(`${cfg.serverUrl}/api/workers/${WORKER_ID}/heartbeat`, {
+      method:  'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ current_job: currentJob, status: currentJob ? 'busy' : 'online' })
+      body: JSON.stringify({ current_job: active, status })
     });
-  } catch (_) {}
+    serverOnline = true;
+  } catch (_) {
+    serverOnline = false;
+  }
 }
 
-// Lazy-load processors from server (share same logic)
-async function loadProcessors() {
-  try {
-    const [{ default: scanP }, { default: encodeP }, { default: verifyP }] = await Promise.all([
-      import('../../server/src/processors/scan.js'),
-      import('../../server/src/processors/encode.js'),
-      import('../../server/src/processors/verify.js')
-    ]);
-    return { scan: scanP, encode: encodeP, verify: verifyP };
-  } catch {
-    console.error('Could not load processors — ensure server is available');
+// ── BullMQ workers ────────────────────────────────────────────────────────────
+const CONCURRENCY_MAP = {
+  encode:           1,
+  'subtitle-burn':  1,
+  'foreign-scan':   1,
+  'audio-sync':     1,
+  'track-remove':   1,
+};
+
+function makeConnection() {
+  return new IORedis(cfg.redisUrl, { maxRetriesPerRequest: null, enableReadyCheck: false });
+}
+
+async function startWorkers(processors) {
+  // Close any existing workers first
+  for (const w of bullWorkers) { try { await w.close(); } catch (_) {} }
+  bullWorkers = [];
+
+  connection = makeConnection();
+
+  const queues = Object.keys(processors);
+  for (const name of queues) {
+    const proc = processors[name];
+    const concurrency = CONCURRENCY_MAP[name] ?? cfg.maxConcurrent;
+    const opts = {
+      connection: makeConnection(),
+      concurrency,
+      autorun: !paused
+    };
+
+    const w = new Worker(name, async (job) => {
+      activeJobs.add(job.id);
+      try {
+        return await proc(job);
+      } finally {
+        activeJobs.delete(job.id);
+      }
+    }, opts);
+
+    w.on('error', err => console.warn(`[${name}] worker error:`, err.message));
+    bullWorkers.push(w);
+  }
+
+  console.log(`${bullWorkers.length} queue workers active (GPU: ${cfg.hasGpu}, max-concurrent: ${cfg.maxConcurrent})`);
+}
+
+// ── Commands from server ──────────────────────────────────────────────────────
+async function handleCommand(cmd, value) {
+  switch (cmd) {
+    case 'pause':
+      paused = true;
+      for (const w of bullWorkers) await w.pause();
+      console.log('Workers paused');
+      break;
+    case 'resume':
+      paused = false;
+      for (const w of bullWorkers) await w.resume();
+      console.log('Workers resumed');
+      break;
+    case 'stop':
+      console.log('Graceful shutdown requested');
+      for (const w of bullWorkers) await w.close();
+      process.exit(0);
+      break;
+    case 'set-concurrency':
+      cfg.maxConcurrent = parseInt(value) || cfg.maxConcurrent;
+      saveConfig(cfg);
+      await restartWorkers();
+      break;
+    default:
+      throw new Error(`Unknown command: ${cmd}`);
+  }
+}
+
+async function restartWorkers() {
+  const processors = await loadProcessors();
+  await startWorkers(processors);
+  await register();
+}
+
+// ── Config HTTP server ────────────────────────────────────────────────────────
+function buildConfigUi() {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MediaFlow Worker</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg: #0d1117; --surface: #161b22; --surface2: #21262d;
+      --border: #30363d; --text: #e6edf3; --muted: #8b949e;
+      --secondary: #c9d1d9; --indigo: #6366f1; --amber: #f59e0b;
+      --green: #3fb950; --red: #f85149;
+    }
+    body { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, sans-serif; min-height: 100vh; padding: 24px; }
+    h1 { font-size: 1.25rem; font-weight: 700; }
+    h2 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 600; margin-bottom: 12px; }
+    .header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 24px; }
+    .status-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+    .online  { background: var(--green); box-shadow: 0 0 8px var(--green); }
+    .offline { background: var(--red); }
+    .status-label { font-size: 0.8rem; color: var(--muted); display: flex; align-items: center; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 20px; margin-bottom: 16px; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+    .field:last-child { margin-bottom: 0; }
+    label { font-size: 0.75rem; color: var(--muted); font-weight: 500; }
+    input[type=text], input[type=number] {
+      background: var(--surface2); border: 1px solid var(--border); border-radius: 8px;
+      padding: 8px 12px; color: var(--text); font-size: 0.875rem; width: 100%;
+      outline: none; transition: border-color 0.15s;
+    }
+    input:focus { border-color: var(--indigo); }
+    .toggle-row { display: flex; align-items: center; justify-content: space-between; }
+    .toggle { position: relative; width: 40px; height: 22px; }
+    .toggle input { opacity: 0; width: 0; height: 0; }
+    .slider { position: absolute; inset: 0; background: var(--surface2); border-radius: 22px; border: 1px solid var(--border); cursor: pointer; transition: 0.2s; }
+    .slider::before { content: ''; position: absolute; width: 16px; height: 16px; left: 2px; bottom: 2px; background: var(--muted); border-radius: 50%; transition: 0.2s; }
+    input:checked + .slider { background: var(--indigo); border-color: var(--indigo); }
+    input:checked + .slider::before { transform: translateX(18px); background: #fff; }
+    .btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px; border-radius: 8px; font-size: 0.8rem; font-weight: 500; border: none; cursor: pointer; transition: opacity 0.15s; }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .btn-primary { background: var(--indigo); color: #fff; }
+    .btn-primary:hover:not(:disabled) { opacity: 0.85; }
+    .btn-secondary { background: var(--surface2); border: 1px solid var(--border); color: var(--secondary); }
+    .btn-secondary:hover:not(:disabled) { border-color: var(--indigo); color: var(--text); }
+    .actions { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+    .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
+    .stat { background: var(--surface2); border-radius: 8px; padding: 12px; }
+    .stat-val { font-size: 1.25rem; font-weight: 700; color: var(--text); }
+    .stat-label { font-size: 0.7rem; color: var(--muted); margin-top: 2px; }
+    .queue-row { display: flex; align-items: center; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--border); }
+    .queue-row:last-child { border-bottom: none; }
+    .queue-name { font-size: 0.8rem; font-mono; color: var(--text); }
+    .queue-counts { font-size: 0.75rem; color: var(--muted); }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 99px; font-size: 0.7rem; font-weight: 600; }
+    .badge-waiting { background: rgba(99,102,241,0.2); color: #818cf8; }
+    .badge-active  { background: rgba(245,158,11,0.2); color: var(--amber); }
+    .discovered-item { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; background: var(--surface2); border-radius: 8px; margin-bottom: 6px; }
+    .discovered-url { font-size: 0.8rem; color: var(--text); font-family: monospace; }
+    .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: var(--surface); border: 1px solid var(--border); color: var(--text); padding: 10px 18px; border-radius: 10px; font-size: 0.875rem; box-shadow: 0 8px 32px rgba(0,0,0,0.5); opacity: 0; transition: opacity 0.2s; pointer-events: none; }
+    .toast.show { opacity: 1; }
+    @media (max-width: 600px) { .grid2 { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div style="display:flex;align-items:center;gap:10px">
+      <img src="data:image/svg+xml,%3Csvg width='32' height='32' viewBox='0 0 512 512' xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='512' height='512' rx='100' fill='%23111'/%3E%3Cpolygon points='120,160 260,90 400,160 400,210 260,140 120,210' fill='%23ff4500'/%3E%3Cpolygon points='120,230 260,160 400,230 400,280 260,210 120,280' fill='%23ff6a00'/%3E%3Cpolygon points='120,300 260,230 400,300 400,350 260,280 120,350' fill='%23ff8c00'/%3E%3C/svg%3E" width="32" height="32" style="border-radius:8px">
+      <div>
+        <h1>MediaFlow Worker</h1>
+        <div id="worker-id" style="font-size:0.7rem;color:var(--muted);font-family:monospace">loading…</div>
+      </div>
+    </div>
+    <div class="status-label">
+      <span class="status-dot" id="status-dot"></span>
+      <span id="status-text">Checking…</span>
+    </div>
+  </div>
+
+  <!-- Configuration -->
+  <div class="card">
+    <h2>Configuration</h2>
+    <div class="grid2">
+      <div class="field" style="grid-column: span 2">
+        <label>Server URL</label>
+        <input type="text" id="serverUrl" placeholder="http://192.168.1.116:3001">
+      </div>
+      <div class="field" style="grid-column: span 2">
+        <label>Redis URL</label>
+        <input type="text" id="redisUrl" placeholder="redis://192.168.1.116:6379">
+      </div>
+      <div class="field">
+        <label>Worker Name</label>
+        <input type="text" id="workerName" placeholder="worker-abc123">
+      </div>
+      <div class="field">
+        <label>Max Concurrent Jobs</label>
+        <input type="number" id="maxConcurrent" min="1" max="16">
+      </div>
+    </div>
+    <div class="toggle-row" style="margin-top:14px">
+      <div>
+        <div style="font-size:0.875rem;font-weight:500">GPU / NVENC</div>
+        <div style="font-size:0.75rem;color:var(--muted)">Enable CUDA-accelerated encoding</div>
+      </div>
+      <label class="toggle">
+        <input type="checkbox" id="hasGpu">
+        <span class="slider"></span>
+      </label>
+    </div>
+    <div class="actions">
+      <button class="btn btn-primary" onclick="saveConfig()">Save &amp; Apply</button>
+      <button class="btn btn-secondary" onclick="discoverServers()">🔍 Discover Server</button>
+    </div>
+  </div>
+
+  <!-- Discovery results -->
+  <div class="card" id="discovery-card" style="display:none">
+    <h2>Discovered Servers</h2>
+    <div id="discovery-results"></div>
+  </div>
+
+  <!-- Status -->
+  <div class="card">
+    <h2>Status</h2>
+    <div class="stat-grid" style="margin-bottom:16px">
+      <div class="stat"><div class="stat-val" id="s-active">—</div><div class="stat-label">Active Jobs</div></div>
+      <div class="stat"><div class="stat-val" id="s-uptime">—</div><div class="stat-label">Uptime</div></div>
+      <div class="stat"><div class="stat-val" id="s-state">—</div><div class="stat-label">State</div></div>
+      <div class="stat"><div class="stat-val" id="s-gpu">—</div><div class="stat-label">GPU</div></div>
+    </div>
+    <h2>Queue Stats</h2>
+    <div id="queue-stats"><div style="color:var(--muted);font-size:0.8rem">Loading…</div></div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    async function load() {
+      try {
+        const [status, config] = await Promise.all([
+          fetch('/api/status').then(r => r.json()),
+          fetch('/api/config').then(r => r.json())
+        ]);
+        document.getElementById('worker-id').textContent = status.workerId;
+        document.getElementById('serverUrl').value    = config.serverUrl || '';
+        document.getElementById('redisUrl').value     = config.redisUrl || '';
+        document.getElementById('workerName').value   = config.workerName || '';
+        document.getElementById('maxConcurrent').value = config.maxConcurrent || 2;
+        document.getElementById('hasGpu').checked     = !!config.hasGpu;
+
+        const dot  = document.getElementById('status-dot');
+        const text = document.getElementById('status-text');
+        const connected = status.serverOnline && status.registered;
+        dot.className  = 'status-dot ' + (connected ? 'online' : 'offline');
+        text.textContent = connected ? 'Connected to server' : (status.serverUrl ? 'Server unreachable' : 'Not configured');
+
+        document.getElementById('s-active').textContent = status.activeJobs;
+        document.getElementById('s-state').textContent  = status.paused ? 'Paused' : 'Running';
+        document.getElementById('s-gpu').textContent    = config.hasGpu ? 'Yes' : 'No';
+
+        const upSec = Math.floor(status.uptimeMs / 1000);
+        const h = Math.floor(upSec / 3600), m = Math.floor((upSec % 3600) / 60), s = upSec % 60;
+        document.getElementById('s-uptime').textContent = h ? h + 'h ' + m + 'm' : m + 'm ' + s + 's';
+
+        const qs = document.getElementById('queue-stats');
+        if (status.queues && status.queues.length > 0) {
+          qs.innerHTML = status.queues.map(q =>
+            '<div class="queue-row"><span class="queue-name">' + q.name + '</span>' +
+            '<span>' +
+            '<span class="badge badge-waiting">' + q.waiting + ' waiting</span> ' +
+            '<span class="badge badge-active">' + q.active + ' active</span>' +
+            '</span></div>'
+          ).join('');
+        } else {
+          qs.innerHTML = '<div style="color:var(--muted);font-size:0.8rem">No queue data</div>';
+        }
+      } catch (e) {
+        document.getElementById('status-dot').className = 'status-dot offline';
+        document.getElementById('status-text').textContent = 'Error loading status';
+      }
+    }
+
+    async function saveConfig() {
+      const body = {
+        serverUrl:     document.getElementById('serverUrl').value.trim(),
+        redisUrl:      document.getElementById('redisUrl').value.trim(),
+        workerName:    document.getElementById('workerName').value.trim(),
+        maxConcurrent: parseInt(document.getElementById('maxConcurrent').value) || 2,
+        hasGpu:        document.getElementById('hasGpu').checked
+      };
+      try {
+        const r = await fetch('/api/config', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
+        const d = await r.json();
+        toast(d.ok ? 'Config saved — reconnecting…' : ('Error: ' + (d.error || 'unknown')));
+        setTimeout(load, 2000);
+      } catch (e) { toast('Save failed: ' + e.message); }
+    }
+
+    async function discoverServers() {
+      toast('Scanning local network…');
+      try {
+        const r = await fetch('/api/discovery');
+        const d = await r.json();
+        const card = document.getElementById('discovery-card');
+        const el   = document.getElementById('discovery-results');
+        const servers = d.servers || [];
+        card.style.display = 'block';
+        if (servers.length === 0) {
+          el.innerHTML = '<div style="color:var(--muted);font-size:0.8rem">No servers found yet. Make sure the MediaFlow server is running on the same network.</div>';
+        } else {
+          el.innerHTML = servers.map(s =>
+            '<div class="discovered-item"><span class="discovered-url">' + s.serverUrl + '</span>' +
+            '<button class="btn btn-secondary" onclick="useServer(\\'' + s.serverUrl + '\\', \\'' + (s.redisUrl||'') + '\\')" style="padding:4px 10px">Use</button></div>'
+          ).join('');
+        }
+      } catch (e) { toast('Discovery failed: ' + e.message); }
+    }
+
+    function useServer(url, redisUrl) {
+      document.getElementById('serverUrl').value = url;
+      if (redisUrl) document.getElementById('redisUrl').value = redisUrl;
+      toast('Server URL set — click Save & Apply to connect');
+    }
+
+    function toast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      setTimeout(() => el.classList.remove('show'), 3500);
+    }
+
+    load();
+    setInterval(load, 8000);
+  </script>
+</body>
+</html>`;
+}
+
+function startConfigServer(state) {
+  const app = express();
+  app.use(express.json());
+
+  app.get('/', (_req, res) => res.send(buildConfigUi()));
+
+  app.get('/api/status', (_req, res) => {
+    res.json({
+      workerId:    WORKER_ID,
+      workerName:  cfg.workerName,
+      serverUrl:   cfg.serverUrl,
+      registered:  state.registered,
+      serverOnline:state.serverOnline,
+      paused:      state.paused,
+      activeJobs:  state.activeJobs.size,
+      uptimeMs:    Date.now() - startedAt,
+      queues:      state.queueStats || []
+    });
+  });
+
+  app.get('/api/config', (_req, res) => {
+    res.json({ ...cfg, controlPort: undefined });
+  });
+
+  app.post('/api/config', async (req, res) => {
+    const { serverUrl, redisUrl, workerName, maxConcurrent, hasGpu } = req.body;
+    cfg.serverUrl     = serverUrl     || cfg.serverUrl;
+    cfg.redisUrl      = redisUrl      || cfg.redisUrl;
+    cfg.workerName    = workerName    || cfg.workerName;
+    cfg.maxConcurrent = maxConcurrent || cfg.maxConcurrent;
+    cfg.hasGpu        = !!hasGpu;
+    saveConfig(cfg);
+    res.json({ ok: true });
+    // Reconnect async
+    setTimeout(async () => {
+      try { await restartWorkers(); } catch (_) {}
+    }, 500);
+  });
+
+  app.get('/api/discovery', (_req, res) => {
+    res.json({ servers: state.discoveredServers });
+  });
+
+  app.post('/api/command', async (req, res) => {
+    const { command, value } = req.body;
+    try {
+      await handleCommand(command, value);
+      res.json({ ok: true });
+    } catch (e) {
+      res.status(400).json({ error: e.message });
+    }
+  });
+
+  const port = cfg.controlPort || 4000;
+  app.listen(port, '0.0.0.0', () => {
+    console.log(`Config UI → http://${getLocalIp()}:${port}`);
+  });
+}
+
+// ── Main ──────────────────────────────────────────────────────────────────────
+async function main() {
+  console.log(`MediaFlow Worker starting (ID: ${WORKER_ID})`);
+  console.log(`  Name:    ${cfg.workerName}`);
+  console.log(`  Server:  ${cfg.serverUrl || '(not configured)'}`);
+  console.log(`  Redis:   ${cfg.redisUrl}`);
+  console.log(`  GPU:     ${cfg.hasGpu}`);
+  console.log(`  MaxJobs: ${cfg.maxConcurrent}`);
+
+  // Shared mutable state passed to config server
+  const state = {
+    get registered()      { return registered; },
+    get serverOnline()    { return serverOnline; },
+    get paused()          { return paused; },
+    get activeJobs()      { return activeJobs; },
+    get discoveredServers(){ return discoveredServers; },
+    queueStats: []
+  };
+
+  startConfigServer(state);
+
+  // UDP auto-discovery
+  startDiscoveryListener(found => {
+    const existing = discoveredServers.find(s => s.serverUrl === found.serverUrl);
+    if (!existing) {
+      discoveredServers.push(found);
+      console.log(`Discovered server: ${found.serverUrl}`);
+      // Auto-configure only if we have no server URL yet
+      if (!cfg.serverUrl) {
+        cfg.serverUrl = found.serverUrl;
+        if (found.redisUrl) cfg.redisUrl = found.redisUrl;
+        saveConfig(cfg);
+        console.log(`Auto-configured server URL: ${cfg.serverUrl}`);
+        register().then(() => restartWorkers()).catch(() => {});
+      }
+    }
+  });
+
+  // Load and start processors
+  const processors = await loadProcessors();
+  if (Object.keys(processors).length === 0) {
+    console.error('No processors loaded — check processor path');
     process.exit(1);
   }
-}
+  console.log(`Loaded processors: ${Object.keys(processors).join(', ')}`);
 
-async function main() {
+  await startWorkers(processors);
   await register();
-  const processors = await loadProcessors();
 
-  const opts = { connection: new IORedis(REDIS_URL, { maxRetriesPerRequest: null }), concurrency: MAX_CONCURRENT };
+  // Heartbeat + queue stats every 10s
+  setInterval(async () => {
+    await heartbeat();
+    // Collect queue counts from BullMQ workers' internal queues
+    const stats = [];
+    for (const w of bullWorkers) {
+      try {
+        const counts = await w.getQueue().getJobCounts('waiting', 'active');
+        stats.push({ name: w.name, waiting: counts.waiting || 0, active: counts.active || 0 });
+      } catch (_) {}
+    }
+    state.queueStats = stats;
+  }, 10000);
 
-  const workers = [
-    new Worker('scan', async (job) => { await heartbeat(job.id); return processors.scan(job); }, opts),
-    new Worker('encode', async (job) => { await heartbeat(job.id); return processors.encode(job); }, opts),
-    new Worker('verify', async (job) => { await heartbeat(job.id); return processors.verify(job); }, opts)
-  ];
-
-  for (const w of workers) {
-    w.on('completed', () => heartbeat(null));
-    w.on('failed', () => heartbeat(null));
-  }
-
-  setInterval(() => heartbeat(null), 10000);
-
-  console.log(`Worker ${WORKER_NAME} ready (GPU: ${HAS_GPU}, concurrent: ${MAX_CONCURRENT})`);
+  // Graceful shutdown
+  process.on('SIGTERM', async () => {
+    console.log('SIGTERM — shutting down gracefully');
+    for (const w of bullWorkers) { try { await w.close(); } catch (_) {} }
+    process.exit(0);
+  });
+  process.on('SIGINT', async () => {
+    for (const w of bullWorkers) { try { await w.close(); } catch (_) {} }
+    process.exit(0);
+  });
 }
 
-main();
+main().catch(err => {
+  console.error('Fatal:', err);
+  process.exit(1);
+});

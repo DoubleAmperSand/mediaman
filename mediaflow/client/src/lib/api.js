@@ -18,7 +18,10 @@ export const media = {
   verifyReport:  (params) => api.get('/media/verify-report', { params }).then(r => r.data),
   foreignReport: (params) => api.get('/media/foreign-report', { params }).then(r => r.data),
   encodeEstimate: (id, params) => api.get(`/media/${id}/encode-estimate`, { params }).then(r => r.data),
-  rescan: (id) => api.post(`/media/${id}/rescan`).then(r => r.data)
+  rescan: (id) => api.post(`/media/${id}/rescan`).then(r => r.data),
+  rescanBadMetadata: () => api.post('/media/rescan-bad-metadata').then(r => r.data),
+  rescanBadMetadataStatus: () => api.get('/media/rescan-bad-metadata/status').then(r => r.data),
+  badMetadataCount: () => api.get('/media/bad-metadata-count').then(r => r.data)
 };
 
 export const naming = {
@@ -63,7 +66,9 @@ export const audiotools = {
 };
 
 export const workers = {
-  list: () => api.get('/workers').then(r => r.data)
+  list:    () => api.get('/workers').then(r => r.data),
+  command: (id, command, value) => api.post(`/workers/${id}/command`, { command, value }).then(r => r.data),
+  remove:  (id) => api.delete(`/workers/${id}`).then(r => r.data)
 };
 
 export const services = {
@@ -79,5 +84,6 @@ export const browse = {
 };
 
 export const health = () => api.get('/health').then(r => r.data);
+export const healthDetailed = () => api.get('/health/detailed').then(r => r.data);
 
 export default api;

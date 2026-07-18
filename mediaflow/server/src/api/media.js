@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { spawn } from 'child_process';
-import { existsSync } from 'fs';
+import { existsSync, statSync, createReadStream } from 'fs';
 import db from '../db/index.js';
 import { rescanMediaFile } from '../lib/mediaScan.js';
 
@@ -10,7 +10,7 @@ const router = Router();
 
 router.get('/', (req, res) => {
   const {
-    library_id, codec, min_height, max_height, search,
+    library_id, codec, min_height, max_height, search, bad_metadata,
     page = 1, limit = 50, sort = 'filename', order = 'asc'
   } = req.query;
 
@@ -21,7 +21,12 @@ router.get('/', (req, res) => {
   if (codec) { conditions.push('m.video_codec = ?'); params.push(codec); }
   if (min_height) { conditions.push('m.height >= ?'); params.push(parseInt(min_height)); }
   if (max_height) { conditions.push('m.height <= ?'); params.push(parseInt(max_height)); }
-  if (search) { conditions.push('m.filename LIKE ?'); params.push(`%${search}%`); }
+  if (search) {
+    const pattern = '%' + search.trim().replace(/\s+/g, '%') + '%';
+    conditions.push('m.filename LIKE ?');
+    params.push(pattern);
+  }
+  if (bad_metadata === '1') { conditions.push('m.duration > 86400'); }
 
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
   const safeSorts = ['filename', 'size', 'bitrate', 'height', 'duration', 'created_at'];
@@ -47,6 +52,11 @@ router.get('/', (req, res) => {
     pages: Math.ceil(total / parseInt(limit)),
     data: rows.map(parseMediaRow)
   });
+});
+
+router.get('/bad-metadata-count', (req, res) => {
+  const row = db.prepare('SELECT COUNT(*) as n FROM media_files WHERE duration > 86400').get();
+  res.json({ count: row.n });
 });
 
 router.get('/stats', (req, res) => {
@@ -412,6 +422,110 @@ router.get('/:id', (req, res) => {
 router.delete('/:id', (req, res) => {
   db.prepare('DELETE FROM media_files WHERE id = ?').run(req.params.id);
   res.json({ ok: true });
+});
+
+// POST /api/media/rescan-bad-metadata
+// Re-probes every file whose duration or bitrate looks wrong.
+// Responds immediately; runs re-probes in the background with 50ms spacing to
+// avoid hammering the NAS. Progress can be tracked via the scan-bad-metadata
+// status endpoint below.
+let badMetaRescanState = null; // { total, done, errors, running }
+
+router.get('/rescan-bad-metadata/status', (req, res) => {
+  res.json(badMetaRescanState || { running: false });
+});
+
+router.post('/rescan-bad-metadata', async (req, res) => {
+  if (badMetaRescanState?.running) {
+    return res.status(409).json({ error: 'Already running', state: badMetaRescanState });
+  }
+
+  const rows = db.prepare(`
+    SELECT id FROM media_files
+    WHERE scanned_at IS NOT NULL
+    AND (duration > 86400 OR (bitrate < 10 AND size > 1000000))
+    ORDER BY filename
+  `).all();
+
+  if (rows.length === 0) return res.json({ queued: 0 });
+
+  badMetaRescanState = { running: true, total: rows.length, done: 0, errors: 0 };
+  res.json({ queued: rows.length });
+
+  // Run in background — fire-and-forget
+  (async () => {
+    for (const row of rows) {
+      try {
+        await rescanMediaFile(row.id);
+        badMetaRescanState.done++;
+      } catch (_) {
+        badMetaRescanState.errors++;
+      }
+      await new Promise(r => setTimeout(r, 50));
+    }
+    badMetaRescanState.running = false;
+  })().catch(() => { if (badMetaRescanState) badMetaRescanState.running = false; });
+});
+
+// GET /api/media/:id/stream          — direct byte-range stream (MKV as-is)
+// GET /api/media/:id/stream?transcode=1 — on-the-fly H.264/AAC fragmented MP4
+router.get('/:id/stream', (req, res) => {
+  const media = db.prepare('SELECT * FROM media_files WHERE id = ?').get(req.params.id);
+  if (!media) return res.status(404).json({ error: 'Not found' });
+  if (!existsSync(media.path)) return res.status(404).json({ error: 'File not found on disk' });
+
+  if (req.query.transcode === '1') {
+    // Stream via FFmpeg → H.264/AAC fragmented MP4 for browser compatibility
+    res.setHeader('Content-Type', 'video/mp4');
+    res.setHeader('Transfer-Encoding', 'chunked');
+    res.setHeader('Cache-Control', 'no-cache');
+
+    const startSec = parseFloat(req.query.t || '0') || 0;
+    const ssArgs   = startSec > 0 ? ['-ss', String(startSec)] : [];
+
+    const proc = spawn(FFMPEG, [
+      ...ssArgs,
+      '-i', media.path,
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '23',
+      '-c:a', 'aac', '-b:a', '192k', '-ac', '2',
+      '-movflags', 'frag_keyframe+empty_moov+faststart',
+      '-f', 'mp4',
+      'pipe:1'
+    ]);
+
+    proc.stdout.pipe(res);
+    proc.stderr.on('data', () => {});
+    req.on('close', () => proc.kill('SIGKILL'));
+    proc.on('error', () => res.end());
+    return;
+  }
+
+  // Direct streaming with byte-range support
+  const stat     = statSync(media.path);
+  const fileSize = stat.size;
+  const ext      = media.path.split('.').pop().toLowerCase();
+  const mime     = ext === 'mp4' ? 'video/mp4' : ext === 'webm' ? 'video/webm' : 'video/x-matroska';
+  const range    = req.headers.range;
+
+  if (range) {
+    const [startStr, endStr] = range.replace(/bytes=/, '').split('-');
+    const start = parseInt(startStr, 10);
+    const end   = endStr ? parseInt(endStr, 10) : fileSize - 1;
+    res.writeHead(206, {
+      'Content-Range':  `bytes ${start}-${end}/${fileSize}`,
+      'Accept-Ranges':  'bytes',
+      'Content-Length': end - start + 1,
+      'Content-Type':   mime
+    });
+    createReadStream(media.path, { start, end }).pipe(res);
+  } else {
+    res.writeHead(200, {
+      'Content-Length': fileSize,
+      'Content-Type':   mime,
+      'Accept-Ranges':  'bytes'
+    });
+    createReadStream(media.path).pipe(res);
+  }
 });
 
 router.post('/:id/rescan', async (req, res) => {

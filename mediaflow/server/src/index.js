@@ -27,6 +27,7 @@ import {
 import { checkNvencAvailable } from './lib/ffmpeg.js';
 import { notify } from './lib/notifications.js';
 import { initScheduler } from './lib/scheduler.js';
+import { startDiscoveryBroadcast } from './lib/discovery.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3001;
@@ -54,6 +55,84 @@ app.use('/api/services', servicesRouter);
 app.get('/api/health', async (req, res) => {
   const nvenc = await checkNvencAvailable();
   res.json({ ok: true, time: new Date().toISOString(), nvenc });
+});
+
+app.get('/api/health/detailed', async (req, res) => {
+  const checks = {};
+
+  // Redis
+  try {
+    const redis = await checkRedisConnection();
+    checks.redis = { ok: redis.ok, detail: redis.ok ? redis.url : redis.error };
+  } catch (e) {
+    checks.redis = { ok: false, detail: e.message };
+  }
+
+  // Media mount — check each library path is reachable
+  try {
+    const libs = db.prepare('SELECT name, path FROM libraries').all();
+    const mountChecks = libs.map(l => {
+      try { existsSync(l.path); return { name: l.name, path: l.path, ok: existsSync(l.path) }; }
+      catch (_) { return { name: l.name, path: l.path, ok: false }; }
+    });
+    checks.mounts = {
+      ok: mountChecks.every(m => m.ok),
+      detail: mountChecks
+    };
+  } catch (e) {
+    checks.mounts = { ok: false, detail: e.message };
+  }
+
+  // GPU / NVENC
+  try {
+    const nvenc = await checkNvencAvailable();
+    checks.gpu = { ok: nvenc, detail: nvenc ? 'NVENC available' : 'No GPU encode (CPU fallback)' };
+  } catch (e) {
+    checks.gpu = { ok: false, detail: e.message };
+  }
+
+  // FFmpeg binaries
+  const ffmpegPath = existsSync('/workspace/bin/ffmpeg') ? '/workspace/bin/ffmpeg' : 'ffmpeg';
+  checks.ffmpeg = { ok: existsSync(ffmpegPath) || ffmpegPath === 'ffmpeg', detail: ffmpegPath };
+
+  // Database
+  try {
+    const row = db.prepare('SELECT COUNT(*) as n FROM media_files').get();
+    checks.database = { ok: true, detail: `${row.n.toLocaleString()} files indexed` };
+  } catch (e) {
+    checks.database = { ok: false, detail: e.message };
+  }
+
+  // Disk space on each library path
+  try {
+    const { execFileSync } = await import('child_process');
+    const libs = db.prepare('SELECT DISTINCT path FROM libraries').all();
+    const seen = new Set();
+    const disks = [];
+    for (const { path } of libs) {
+      if (!existsSync(path)) continue;
+      try {
+        const out = execFileSync('df', ['-B1', '--output=source,avail,size', path], { encoding: 'utf8' });
+        const lines = out.trim().split('\n');
+        const [src, avail, total] = lines[1].trim().split(/\s+/);
+        if (seen.has(src)) continue;
+        seen.add(src);
+        disks.push({
+          path,
+          source: src,
+          available: parseInt(avail),
+          total: parseInt(total),
+          usedPct: Math.round((1 - parseInt(avail) / parseInt(total)) * 100)
+        });
+      } catch (_) {}
+    }
+    checks.disk = { ok: disks.every(d => d.usedPct < 95), detail: disks };
+  } catch (e) {
+    checks.disk = { ok: false, detail: e.message };
+  }
+
+  const allOk = Object.values(checks).every(c => c.ok);
+  res.json({ ok: allOk, time: new Date().toISOString(), checks });
 });
 
 // Serve built client in production
@@ -154,6 +233,7 @@ try {
 }
 
 initScheduler();
+startDiscoveryBroadcast(PORT);
 
 io.on('connection', (socket) => {
   console.log('Client connected:', socket.id);

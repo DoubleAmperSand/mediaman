@@ -1,10 +1,11 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Search, ScanLine, ChevronDown, ChevronUp, RefreshCw, Cpu, ExternalLink, X, CheckCircle2 } from 'lucide-react';
+import { Search, ScanLine, ChevronDown, ChevronUp, RefreshCw, Cpu, ExternalLink, X, CheckCircle2, Play, AlertTriangle } from 'lucide-react';
 import { media as mediaApi, libraries as librariesApi, jobs as jobsApi } from '../lib/api.js';
 import { useJobComplete } from '../hooks/useJobEvents.js';
 import { formatBytes, formatDuration, formatBitrate, resolutionLabel, resolutionColor, codecColor, cn } from '../lib/utils.js';
 import MediaDetail from '../components/MediaDetail.jsx';
 import EncodeModal from '../components/EncodeModal.jsx';
+import VideoPlayer from '../components/VideoPlayer.jsx';
 
 const RESOLUTION_FILTERS = [
   { label: 'All',   min: null, max: null  },
@@ -17,10 +18,12 @@ const RESOLUTION_FILTERS = [
 export default function Library() {
   const [data, setData]         = useState({ data: [], total: 0, pages: 1 });
   const [libraries, setLibraries] = useState([]);
-  const [filters, setFilters]   = useState({ search: '', resolution: 0, library_id: '', sort: 'filename', order: 'asc', page: 1 });
+  const [filters, setFilters]   = useState({ search: '', resolution: 0, library_id: '', bad_metadata: false, sort: 'filename', order: 'asc', page: 1 });
   const [loading, setLoading]   = useState(false);
   const [selected, setSelected] = useState(new Set()); // checked row IDs
   const [drawerItem, setDrawerItem] = useState(null);
+  const [badMetaCount, setBadMetaCount] = useState(0);
+  const [playerItem, setPlayerItem] = useState(null);
   const [encodeFiles, setEncodeFiles] = useState(null); // null = modal closed
   const [toast, setToast] = useState(null); // { message } — auto-dismisses
 
@@ -38,6 +41,7 @@ export default function Library() {
         library_id: filters.library_id || undefined,
         min_height: resFilter.min || undefined,
         max_height: resFilter.max || undefined,
+        bad_metadata: filters.bad_metadata ? '1' : undefined,
         sort: filters.sort,
         order: filters.order,
         page: filters.page,
@@ -51,6 +55,7 @@ export default function Library() {
 
   useEffect(() => { fetchMedia(); }, [fetchMedia]);
   useEffect(() => { librariesApi.list().then(setLibraries).catch(() => {}); }, []);
+  useEffect(() => { mediaApi.badMetadataCount().then(r => setBadMetaCount(r.count)).catch(() => {}); }, []);
   useJobComplete('scan', fetchMedia);
 
   function toggleSort(col) {
@@ -121,6 +126,18 @@ export default function Library() {
             </button>
           ))}
         </div>
+        {badMetaCount > 0 && (
+          <button
+            onClick={() => setFilters(f => ({ ...f, bad_metadata: !f.bad_metadata, page: 1 }))}
+            className={cn('flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border transition-colors', filters.bad_metadata ? 'bg-amber-500/20 border-amber-500/50 text-amber-300' : 'bg-surface-800 border-border text-amber-400 hover:border-amber-500/40')}
+          >
+            <AlertTriangle size={12} />
+            Bad Metadata
+            <span className={cn('px-1.5 py-0.5 rounded-full text-xs font-bold', filters.bad_metadata ? 'bg-amber-500/30 text-amber-200' : 'bg-amber-500/20 text-amber-400')}>
+              {badMetaCount}
+            </span>
+          </button>
+        )}
       </div>
 
       {/* Batch toolbar */}
@@ -194,7 +211,10 @@ export default function Library() {
                     />
                   </td>
                   <td className="px-4 py-3 max-w-xs cursor-pointer" onClick={() => setDrawerItem(row)}>
-                    <p className="text-text-primary font-medium truncate" title={row.filename}>{row.filename}</p>
+                    <div className="flex items-center gap-1.5">
+                      <p className="text-text-primary font-medium truncate" title={row.filename}>{row.filename}</p>
+                      {row.duration > 86400 && <AlertTriangle size={12} className="text-amber-400 flex-shrink-0" title="Bad metadata — duration is corrupt, file may need re-download" />}
+                    </div>
                     <p className="text-text-muted text-xs truncate">{row.library_name}</p>
                   </td>
                   <td className="px-4 py-3">
@@ -221,6 +241,9 @@ export default function Library() {
                       </button>
                       <button title="Verify integrity" onClick={() => quickVerify(row)} className="p-1.5 rounded hover:bg-green-500/20 text-text-muted hover:text-green-400 transition-colors">
                         <ScanLine size={14} />
+                      </button>
+                      <button title="Play" onClick={() => setPlayerItem(row)} className="p-1.5 rounded hover:bg-purple-500/20 text-text-muted hover:text-purple-400 transition-colors">
+                        <Play size={14} />
                       </button>
                     </div>
                   </td>
@@ -256,6 +279,11 @@ export default function Library() {
           onJobQueued={(jobId, key) => showToast(labelForJobKey(key) + ' queued — track progress on the Jobs page')}
           onMediaUpdated={(fresh) => { setDrawerItem(fresh); showToast('File rescanned — metadata refreshed'); }}
         />
+      )}
+
+      {/* Video player modal */}
+      {playerItem && (
+        <VideoPlayer media={playerItem} onClose={() => setPlayerItem(null)} />
       )}
 
       {/* Encode modal */}

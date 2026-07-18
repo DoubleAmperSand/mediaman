@@ -79,10 +79,47 @@ export async function probeFile(filePath) {
     }
   } catch (_) {}
 
+  // Some poorly-muxed MKV files have a wrong container-level duration (can be
+  // hundreds of hours). Resolve in priority order:
+  //   1. Stream-level duration (if present and shorter than format)
+  //   2. Packet-count probe: count actual video frames ÷ fps (fast, ~0.5s)
+  //   3. Format duration as-is
+  // Also recalculate bitrate from corrected duration when the format value is wrong.
+  const fmtDuration = parseFloat(fmt.duration) || 0;
+  const streamDur   = videoStream?.duration ? parseFloat(videoStream.duration) : null;
+  let duration = fmtDuration;
+
+  if (fmtDuration > 86400) {
+    if (streamDur && streamDur < fmtDuration) {
+      duration = streamDur;
+    } else if (videoStream && fps) {
+      // Container and stream durations are both wrong/missing — count actual packets.
+      try {
+        const { stdout: countOut } = await execFileAsync(FFPROBE, [
+          '-v', 'quiet',
+          '-count_packets',
+          '-select_streams', 'v:0',
+          '-show_entries', 'stream=nb_read_packets',
+          '-print_format', 'json',
+          filePath
+        ]);
+        const nbFrames = parseInt(JSON.parse(countOut).streams?.[0]?.nb_read_packets || 0);
+        if (nbFrames > 0) duration = nbFrames / fps;
+      } catch (_) { /* leave duration as fmtDuration */ }
+    }
+  }
+
+  const size       = parseInt(fmt.size) || 0;
+  const fmtBitrate = parseInt(fmt.bit_rate) || 0;
+  // fmtBitrate is reliable only when fmtDuration was correct; otherwise recalculate.
+  const bitrate = fmtDuration > 86400
+    ? (duration > 0 ? Math.round((size * 8) / duration / 1000) : 0)
+    : (fmtBitrate > 0 ? Math.round(fmtBitrate / 1000) : 0);
+
   return {
-    duration: parseFloat(fmt.duration) || 0,
-    size: parseInt(fmt.size) || 0,
-    bitrate: Math.round((parseInt(fmt.bit_rate) || 0) / 1000),
+    duration,
+    size,
+    bitrate,
     _rawStreams: streams,
     video: videoStream ? {
       codec: videoStream.codec_name,

@@ -108,6 +108,15 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_rename_batch ON rename_log(batch_id);
 `);
 
+// Add control_url to workers if upgrading
+const workerCols = db.prepare("PRAGMA table_info(workers)").all().map(c => c.name);
+if (!workerCols.includes('control_url')) {
+  db.exec("ALTER TABLE workers ADD COLUMN control_url TEXT");
+}
+if (!workerCols.includes('paused')) {
+  db.exec("ALTER TABLE workers ADD COLUMN paused INTEGER DEFAULT 0");
+}
+
 // Add new columns if upgrading from an earlier schema
 const existingCols = db.prepare("PRAGMA table_info(media_files)").all().map(c => c.name);
 const newCols = {
