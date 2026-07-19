@@ -3,22 +3,25 @@
 # Instructions:
 #   1. Open Container Manager → Project → Create
 #   2. Paste this file (or upload it)
-#   3. Set SERVER_URL and REDIS_URL if auto-discovery doesn't work on your network
-#   4. Click Build and then Start
-#   5. Open http://synology-ip:4000 to verify the worker connected
+#   3. Click Build and then Start
+#   4. Open http://synology-ip:4000 to verify the worker connected
+#
+# Note: network_mode: host is needed for UDP auto-discovery.
+# If your Synology doesn't support host networking, remove that line and set
+# SERVER_URL and REDIS_URL manually instead.
 
 services:
   mediaman-worker:
     image: ghcr.io/doubleampersand/mediaman-worker:cpu
     container_name: mediaman-worker
     restart: unless-stopped
-    ports:
-      - "4000:4000"          # Worker config UI
+    network_mode: host          # required for UDP multicast auto-discovery
     volumes:
-      - ./config:/workspace  # Saves worker settings between restarts
+      - ./config:/workspace     # Saves worker settings between restarts
     environment:
       WORKER_NAME: synology-worker
-      SERVER_URL:  ""         # Leave blank for auto-discovery, or set: http://192.168.1.x:3001
-      REDIS_URL:   ""         # Leave blank for auto-discovery, or set: redis://192.168.1.x:6379
-      HAS_GPU:     "false"    # Synology NAS — CPU encoding only
-      MAX_CONCURRENT: "2"     # Increase if your NAS has a fast CPU
+      SERVER_URL:  ""           # Leave blank for auto-discovery, or set: http://192.168.1.x:3001
+      REDIS_URL:   ""           # Leave blank for auto-discovery, or set: redis://192.168.1.x:6379
+      HAS_GPU:     "false"      # Synology NAS — CPU encoding only
+      MAX_CONCURRENT: "2"       # Increase if your NAS has a fast CPU
+      CONTROL_PORT: "4000"      # Config UI port

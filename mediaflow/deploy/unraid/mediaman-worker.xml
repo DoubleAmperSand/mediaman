@@ -3,7 +3,7 @@
   <Name>MediaMan-Worker</Name>
   <Repository>ghcr.io/doubleampersand/mediaman-worker:latest</Repository>
   <Registry>https://ghcr.io</Registry>
-  <Network>bridge</Network>
+  <Network>host</Network>
   <Shell>sh</Shell>
   <Privileged>false</Privileged>
   <Overview>
@@ -15,7 +15,7 @@
   <WebUI>http://[IP]:[PORT:4000]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/DoubleAmperSand/mediaman/main/mediaflow/deploy/unraid/mediaman-worker.xml</TemplateURL>
   <Icon>https://raw.githubusercontent.com/DoubleAmperSand/mediaman/main/mediaflow/client/public/icon.svg</Icon>
-  <ExtraParams>--restart=unless-stopped</ExtraParams>
+  <ExtraParams>--restart=unless-stopped --network=host</ExtraParams>
   <PostArgs/>
   <CPUset/>
   <DateInstalled/>
@@ -23,14 +23,7 @@
   <DonateLink/>
 
   <Networking>
-    <Mode>bridge</Mode>
-    <Publish>
-      <Port>
-        <HostPort>4000</HostPort>
-        <ContainerPort>4000</ContainerPort>
-        <Protocol>tcp</Protocol>
-      </Port>
-    </Publish>
+    <Mode>host</Mode>
   </Networking>
 
   <Environment>

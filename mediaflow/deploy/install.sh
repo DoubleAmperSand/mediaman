@@ -32,13 +32,14 @@ echo "Starting MediaMan Worker..."
 docker run -d \
   --name mediaman-worker \
   --restart unless-stopped \
-  -p "${CONTROL_PORT}:4000" \
+  --network host \
   -v mediaman-worker-config:/workspace \
   -e WORKER_NAME="$WORKER_NAME" \
   -e SERVER_URL="${SERVER_URL:-}" \
   -e REDIS_URL="${REDIS_URL:-}" \
   -e HAS_GPU="$HAS_GPU" \
   -e MAX_CONCURRENT="$MAX_CONCURRENT" \
+  -e CONTROL_PORT="$CONTROL_PORT" \
   $GPU_FLAGS \
   "$IMAGE"
 

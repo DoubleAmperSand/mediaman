@@ -20,6 +20,10 @@ Both images are published automatically via GitHub Actions on every push to `mai
 Workers find your server automatically using UDP multicast — **no manual URL config needed**
 as long as the worker and server are on the same LAN subnet.
 
+All deployment templates use `--network=host` (or `network_mode: host`) so the worker
+container can send and receive multicast packets directly on the LAN. Without host networking,
+Docker's bridge network blocks multicast and auto-discovery won't work.
+
 If auto-discovery doesn't work (VLANs, strict firewall, different subnet), open the worker's
 Config UI at `http://worker-ip:4000` and enter the server and Redis URLs manually.
 

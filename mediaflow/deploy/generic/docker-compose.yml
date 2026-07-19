@@ -3,6 +3,10 @@
 #
 # GPU (NVIDIA):  docker compose --profile gpu up -d
 # CPU only:      docker compose up -d
+#
+# network_mode: host is required for UDP multicast auto-discovery to work.
+# Without it, the worker can't receive the server's broadcast and you'll need
+# to set SERVER_URL manually (open http://worker-ip:4000 to configure).
 
 services:
 
@@ -11,8 +15,7 @@ services:
     image: ghcr.io/doubleampersand/mediaman-worker:cpu
     container_name: mediaman-worker
     restart: unless-stopped
-    ports:
-      - "4000:4000"
+    network_mode: host          # required for UDP multicast auto-discovery
     volumes:
       - worker-config:/workspace
     environment:
@@ -21,6 +24,7 @@ services:
       REDIS_URL:      ${REDIS_URL:-}         # blank = auto-discover
       HAS_GPU:        "false"
       MAX_CONCURRENT: ${MAX_CONCURRENT:-2}
+      CONTROL_PORT:   ${CONTROL_PORT:-4000}  # config UI port
 
   # GPU worker — requires NVIDIA Container Toolkit
   mediaman-worker-gpu:
@@ -28,8 +32,7 @@ services:
     container_name: mediaman-worker-gpu
     profiles: [gpu]
     restart: unless-stopped
-    ports:
-      - "4000:4000"
+    network_mode: host          # required for UDP multicast auto-discovery
     volumes:
       - worker-config:/workspace
     environment:
@@ -38,6 +41,7 @@ services:
       REDIS_URL:      ${REDIS_URL:-}
       HAS_GPU:        "true"
       MAX_CONCURRENT: ${MAX_CONCURRENT:-2}
+      CONTROL_PORT:   ${CONTROL_PORT:-4000}
     deploy:
       resources:
         reservations:
