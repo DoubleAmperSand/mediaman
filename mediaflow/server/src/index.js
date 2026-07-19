@@ -252,5 +252,5 @@ if (!redis.ok) {
 console.log(`Redis connected: ${redis.url}`);
 
 httpServer.listen(PORT, () => {
-  console.log(`MediaFlow server running on http://localhost:${PORT}`);
+  console.log(`MediaMan server running on http://localhost:${PORT}`);
 });

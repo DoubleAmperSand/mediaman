@@ -20,10 +20,10 @@ services:
     command: node src/worker.js   # Dedicated worker entrypoint (no Express, no Socket.io)
     volumes:
       - /mnt/user:/mnt/user:rw   # NFS mount — must match the path prefix in the DB
-      - worker_tmp:/tmp/mediaflow-work
+      - worker_tmp:/tmp/mediaman-work
     environment:
       - REDIS_URL=redis://192.168.1.116:6379   # Point at the Unraid server's Redis
-      - WORKER_TEMP_DIR=/tmp/mediaflow-work    # Triggers copy-locally encode mode
+      - WORKER_TEMP_DIR=/tmp/mediaman-work     # Triggers copy-locally encode mode
       - WORKER_NAME=${WORKER_NAME:-worker}     # Set per-machine: WORKER_NAME=worker-2
       - HAS_GPU=${HAS_GPU:-false}              # Set to true on GPU-equipped workers
       - MAX_CONCURRENT=${MAX_CONCURRENT:-2}

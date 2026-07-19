@@ -1,0 +1,50 @@
+# MediaMan Worker — Generic docker-compose
+# Works on any Linux/Mac/Windows machine with Docker installed.
+#
+# GPU (NVIDIA):  docker compose --profile gpu up -d
+# CPU only:      docker compose up -d
+
+services:
+
+  # CPU worker — works on any machine
+  mediaman-worker:
+    image: ghcr.io/doubleampersand/mediaman-worker:cpu
+    container_name: mediaman-worker
+    restart: unless-stopped
+    ports:
+      - "4000:4000"
+    volumes:
+      - worker-config:/workspace
+    environment:
+      WORKER_NAME:    ${WORKER_NAME:-worker}
+      SERVER_URL:     ${SERVER_URL:-}        # blank = auto-discover
+      REDIS_URL:      ${REDIS_URL:-}         # blank = auto-discover
+      HAS_GPU:        "false"
+      MAX_CONCURRENT: ${MAX_CONCURRENT:-2}
+
+  # GPU worker — requires NVIDIA Container Toolkit
+  mediaman-worker-gpu:
+    image: ghcr.io/doubleampersand/mediaman-worker:latest
+    container_name: mediaman-worker-gpu
+    profiles: [gpu]
+    restart: unless-stopped
+    ports:
+      - "4000:4000"
+    volumes:
+      - worker-config:/workspace
+    environment:
+      WORKER_NAME:    ${WORKER_NAME:-worker-gpu}
+      SERVER_URL:     ${SERVER_URL:-}
+      REDIS_URL:      ${REDIS_URL:-}
+      HAS_GPU:        "true"
+      MAX_CONCURRENT: ${MAX_CONCURRENT:-2}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu, video, compute, utility]
+
+volumes:
+  worker-config:

@@ -1,5 +1,5 @@
 {
-  "name": "mediaflow-worker",
+  "name": "mediaman-worker",
   "version": "1.0.0",
   "type": "module",
   "scripts": {

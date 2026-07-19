@@ -23,8 +23,8 @@ export function startDiscoveryBroadcast(port = 3001) {
   });
 
   const payload = Buffer.from(JSON.stringify({
-    type:    'mediaflow-server',
-    name:    'MediaFlow',
+    type:    'mediaman-server',
+    name:    'MediaMan',
     host:    getLocalIp(),
     port,
     redisUrl: process.env.REDIS_URL || null

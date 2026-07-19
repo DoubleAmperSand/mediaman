@@ -21,9 +21,9 @@ export default function Sidebar() {
     <aside className="fixed left-0 top-0 h-screen h-[100dvh] w-56 bg-surface-950 border-r border-border flex flex-col z-20">
       {/* Logo */}
       <div className="flex items-center gap-2.5 px-5 py-5 border-b border-border">
-        <img src="/icon.svg" alt="MediaFlow" className="w-8 h-8 rounded-lg flex-shrink-0" />
+        <img src="/icon.svg" alt="MediaMan" className="w-8 h-8 rounded-lg flex-shrink-0" />
         <div>
-          <div className="text-text-primary font-semibold text-sm leading-tight">MediaFlow</div>
+          <div className="text-text-primary font-semibold text-sm leading-tight">MediaMan</div>
           <div className="text-text-muted text-xs">Media Manager</div>
         </div>
       </div>

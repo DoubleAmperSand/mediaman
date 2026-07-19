@@ -609,7 +609,7 @@ export default function MediaDetail({ media, initialTab = 'overview', onClose, o
               <ActionRow
                 icon={RefreshCw}
                 label="Rescan file"
-                description="Re-probe track list, size, and metadata. Use when the file was changed outside MediaFlow."
+                description="Re-probe track list, size, and metadata. Use when the file was changed outside MediaMan."
                 color="blue"
                 loading={busy['rescan']}
                 onClick={handleRescan}

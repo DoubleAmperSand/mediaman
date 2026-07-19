@@ -9,7 +9,7 @@ const HAS_GPU       = process.env.HAS_GPU === 'true';
 const MAX_CONCURRENT = parseInt(process.env.MAX_CONCURRENT || '2');
 const TEMP_DIR      = process.env.WORKER_TEMP_DIR;
 
-console.log(`MediaFlow Worker starting`);
+console.log(`MediaMan Worker starting`);
 console.log(`  Name:        ${WORKER_NAME}`);
 console.log(`  GPU:         ${HAS_GPU ? 'yes' : 'no'}`);
 console.log(`  Concurrency: ${MAX_CONCURRENT}`);

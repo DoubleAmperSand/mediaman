@@ -207,7 +207,7 @@ export default function Automation() {
               <Zap size={16} className="text-indigo-400" /> Auto-Encode New Downloads
             </h2>
             <p className="text-text-muted text-xs mt-0.5">
-              When Sonarr or Radarr imports a new file, MediaFlow will probe it and queue an encode job if it matches the rules below.
+              When Sonarr or Radarr imports a new file, MediaMan will probe it and queue an encode job if it matches the rules below.
               Uses your defaults from the Encoding settings tab.
             </p>
           </div>

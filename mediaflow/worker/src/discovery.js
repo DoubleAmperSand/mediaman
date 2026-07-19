@@ -9,11 +9,11 @@ export function startDiscoveryListener(onServerFound) {
   socket.on('message', (msg, rinfo) => {
     try {
       const data = JSON.parse(msg.toString());
-      if (data.type === 'mediaflow-server') {
+      if (data.type === 'mediaman-server') {
         onServerFound({
           serverUrl: `http://${rinfo.address}:${data.port}`,
           redisUrl:  data.redisUrl || null,
-          name:      data.name || 'MediaFlow',
+          name:      data.name || 'MediaMan',
           address:   rinfo.address,
           port:      data.port
         });

@@ -7,10 +7,10 @@ import db from '../db/index.js';
 
 const CODEC_EXT = { h265: '.mkv', av1: '.mkv', h264: '.mp4' };
 
-// Remote workers set this env var to a fast local scratch path, e.g. /tmp/mediaflow-work.
+// Remote workers set this env var to a fast local scratch path, e.g. /tmp/mediaman-work.
 // When absent, the server checks the perf_encode_mode setting instead.
 const WORKER_TEMP_DIR = process.env.WORKER_TEMP_DIR || null;
-const SERVER_TEMP_BASE = '/tmp/mediaflow-work';
+const SERVER_TEMP_BASE = '/tmp/mediaman-work';
 
 // Check /proc/*/fd to see if any process has filePath open.
 async function isFileInUse(filePath) {
@@ -92,7 +92,7 @@ async function encodeWithLocalCopy(job, { mediaId, filePath, codec, crf, preset,
   const workDir     = join(tempBase, job.id);
   const localInput  = join(workDir, basename(filePath));
   const localOutput = join(workDir, `${name}.encode${encodeExt}`);
-  const nasTemp     = join(dirname(filePath), `${name}.mediaflow-new${encodeExt}`);
+  const nasTemp     = join(dirname(filePath), `${name}.mediaman-new${encodeExt}`);
 
   await mkdir(workDir, { recursive: true });
 
@@ -160,7 +160,7 @@ async function encodeWithLocalCopy(job, { mediaId, filePath, codec, crf, preset,
 // ── Mode 2: In-place (server built-in worker, NAS files are local) ──────────
 // Encodes to a sibling temp file, verifies, then atomically replaces original.
 async function encodeInPlace(job, { mediaId, filePath, codec, crf, preset, speed, useCuda, gpu, readrate, name, encodeExt, gpuFallback }) {
-  const tempPath = join(dirname(filePath), `${name}.mediaflow-encode${encodeExt}`);
+  const tempPath = join(dirname(filePath), `${name}.mediaman-encode${encodeExt}`);
 
   // Stage 1: Encode (0 → 70%)
   await encodeFile({

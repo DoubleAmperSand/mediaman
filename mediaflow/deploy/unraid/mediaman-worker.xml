@@ -1,0 +1,78 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>MediaMan-Worker</Name>
+  <Repository>ghcr.io/doubleampersand/mediaman-worker:latest</Repository>
+  <Registry>https://ghcr.io</Registry>
+  <Network>bridge</Network>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Overview>
+    MediaMan distributed worker node. Connects to your MediaMan server and processes encode, verify, audio-sync, and subtitle jobs. Supports NVIDIA GPU acceleration via NVENC.&#xD;&#xD;
+    After starting the container, open the WebUI to configure the server connection — or it will auto-discover your MediaMan server on the local network automatically.&#xD;&#xD;
+    Use the CPU tag (mediaman-worker:cpu) if you don't have an NVIDIA GPU.
+  </Overview>
+  <Category>MediaApp:</Category>
+  <WebUI>http://[IP]:[PORT:4000]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/DoubleAmperSand/mediaman/main/mediaflow/deploy/unraid/mediaman-worker.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/DoubleAmperSand/mediaman/main/mediaflow/client/public/icon.svg</Icon>
+  <ExtraParams>--restart=unless-stopped</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <DateInstalled/>
+  <DonateText/>
+  <DonateLink/>
+
+  <Networking>
+    <Mode>bridge</Mode>
+    <Publish>
+      <Port>
+        <HostPort>4000</HostPort>
+        <ContainerPort>4000</ContainerPort>
+        <Protocol>tcp</Protocol>
+      </Port>
+    </Publish>
+  </Networking>
+
+  <Environment>
+    <Variable>
+      <Value></Value>
+      <Name>SERVER_URL</Name>
+      <Mode/>
+      <Description>MediaMan server URL. Leave blank to auto-discover on the local network (recommended). Example: http://192.168.1.116:3001</Description>
+    </Variable>
+    <Variable>
+      <Value></Value>
+      <Name>REDIS_URL</Name>
+      <Mode/>
+      <Description>Redis connection URL. Leave blank to auto-discover. Example: redis://192.168.1.116:6379</Description>
+    </Variable>
+    <Variable>
+      <Value>unraid-worker</Value>
+      <Name>WORKER_NAME</Name>
+      <Mode/>
+      <Description>Display name for this worker in the MediaMan Workers page.</Description>
+    </Variable>
+    <Variable>
+      <Value>true</Value>
+      <Name>HAS_GPU</Name>
+      <Mode/>
+      <Description>Set to true if this machine has an NVIDIA GPU. Enables NVENC hardware encoding.</Description>
+    </Variable>
+    <Variable>
+      <Value>2</Value>
+      <Name>MAX_CONCURRENT</Name>
+      <Mode/>
+      <Description>Maximum number of jobs to process simultaneously. Increase if you have a powerful CPU/GPU.</Description>
+    </Variable>
+  </Environment>
+
+  <Volumes>
+    <Volume>
+      <HostDir>/mnt/user/appdata/mediaman-worker</HostDir>
+      <ContainerDir>/workspace</ContainerDir>
+      <Mode>rw</Mode>
+    </Volume>
+  </Volumes>
+
+  <Labels/>
+</Container>

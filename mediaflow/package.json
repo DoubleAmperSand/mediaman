@@ -1,5 +1,5 @@
 {
-  "name": "mediaflow",
+  "name": "mediaman",
   "private": true,
   "scripts": {
     "dev": "concurrently -n server,client -c cyan,magenta \"npm run dev --prefix server\" \"npm run dev --prefix client\"",

@@ -7,7 +7,7 @@ import db from '../db/index.js';
 
 const execFileAsync = promisify(execFile);
 const FFMPEG  = existsSync('/workspace/bin/ffmpeg') ? '/workspace/bin/ffmpeg' : 'ffmpeg';
-const TMP_DIR = '/tmp/mediaflow-subs';
+const TMP_DIR = '/tmp/mediaman-subs';
 
 export default async function subtitleBurnProcessor(job) {
   const {

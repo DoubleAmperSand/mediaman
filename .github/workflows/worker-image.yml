@@ -1,0 +1,90 @@
+name: Publish Worker Image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'mediaflow/worker/**'
+      - 'mediaflow/server/src/processors/**'
+      - 'mediaflow/server/src/lib/**'
+      - 'mediaflow/server/src/db/**'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Additional tag (e.g. v1.2.0)'
+        required: false
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE: ghcr.io/${{ github.repository_owner }}/mediaman-worker
+
+jobs:
+  build-gpu:
+    name: GPU image (CUDA)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build and push GPU image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./mediaflow
+          file: ./mediaflow/worker/Dockerfile
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ inputs.tag && format('{0}:{1}', env.IMAGE, inputs.tag) || '' }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          labels: |
+            org.opencontainers.image.title=MediaMan Worker (GPU)
+            org.opencontainers.image.description=MediaMan distributed worker node with CUDA/NVENC support
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+  build-cpu:
+    name: CPU image (Alpine)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build and push CPU image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./mediaflow
+          file: ./mediaflow/worker/Dockerfile.cpu
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:cpu
+            ${{ env.IMAGE }}:cpu-${{ github.sha }}
+            ${{ inputs.tag && format('{0}:cpu-{1}', env.IMAGE, inputs.tag) || '' }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          labels: |
+            org.opencontainers.image.title=MediaMan Worker (CPU)
+            org.opencontainers.image.description=MediaMan distributed worker node — CPU/software encoding only
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}

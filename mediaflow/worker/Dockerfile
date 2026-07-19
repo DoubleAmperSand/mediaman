@@ -24,4 +24,6 @@ ENV NODE_ENV=production
 ENV NVIDIA_DRIVER_CAPABILITIES=video,compute,utility
 ENV NVIDIA_VISIBLE_DEVICES=all
 
+EXPOSE 4000
+
 CMD ["node", "src/index.js"]

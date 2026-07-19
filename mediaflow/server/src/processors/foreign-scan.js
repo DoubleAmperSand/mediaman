@@ -8,7 +8,7 @@ import db from '../db/index.js';
 
 const execFileAsync = promisify(execFile);
 const FFMPEG  = existsSync('/workspace/bin/ffmpeg') ? '/workspace/bin/ffmpeg' : 'ffmpeg';
-const TMP_DIR = '/tmp/mediaflow-audio';
+const TMP_DIR = '/tmp/mediaman-audio';
 
 // Extract 6 × 30-second clips evenly spread across the file, stitch into one audio file
 async function extractMultiSample(filePath, duration, prefix) {

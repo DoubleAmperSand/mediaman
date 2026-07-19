@@ -30,7 +30,7 @@ function formatMessage(type, data) {
     case 'job_fail':
       return `❌ <b>Job Failed</b>\n🔧 Type: ${data.type || 'unknown'}\n📁 ${file}\n⚠️ ${(data.error || 'Unknown error').slice(0, 200)}`;
     default:
-      return `MediaFlow: ${type}`;
+      return `MediaMan: ${type}`;
   }
 }
 
@@ -53,6 +53,6 @@ export async function notify(type, data) {
 
 export async function testNotification(token, chatId) {
   return sendTelegram(token, chatId,
-    '🎬 <b>MediaFlow</b>\n\nTest notification — everything is working!'
+    '🎬 <b>MediaMan</b>\n\nTest notification — everything is working!'
   );
 }

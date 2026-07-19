@@ -204,7 +204,7 @@ function buildConfigUi() {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MediaFlow Worker</title>
+  <title>MediaMan Worker</title>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     :root {
@@ -269,7 +269,7 @@ function buildConfigUi() {
     <div style="display:flex;align-items:center;gap:10px">
       <img src="data:image/svg+xml,%3Csvg width='32' height='32' viewBox='0 0 512 512' xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='512' height='512' rx='100' fill='%23111'/%3E%3Cpolygon points='120,160 260,90 400,160 400,210 260,140 120,210' fill='%23ff4500'/%3E%3Cpolygon points='120,230 260,160 400,230 400,280 260,210 120,280' fill='%23ff6a00'/%3E%3Cpolygon points='120,300 260,230 400,300 400,350 260,280 120,350' fill='%23ff8c00'/%3E%3C/svg%3E" width="32" height="32" style="border-radius:8px">
       <div>
-        <h1>MediaFlow Worker</h1>
+        <h1>MediaMan Worker</h1>
         <div id="worker-id" style="font-size:0.7rem;color:var(--muted);font-family:monospace">loading…</div>
       </div>
     </div>
@@ -409,7 +409,7 @@ function buildConfigUi() {
         const servers = d.servers || [];
         card.style.display = 'block';
         if (servers.length === 0) {
-          el.innerHTML = '<div style="color:var(--muted);font-size:0.8rem">No servers found yet. Make sure the MediaFlow server is running on the same network.</div>';
+          el.innerHTML = '<div style="color:var(--muted);font-size:0.8rem">No servers found yet. Make sure the MediaMan server is running on the same network.</div>';
         } else {
           el.innerHTML = servers.map(s =>
             '<div class="discovered-item"><span class="discovered-url">' + s.serverUrl + '</span>' +
@@ -500,7 +500,7 @@ function startConfigServer(state) {
 
 // ── Main ──────────────────────────────────────────────────────────────────────
 async function main() {
-  console.log(`MediaFlow Worker starting (ID: ${WORKER_ID})`);
+  console.log(`MediaMan Worker starting (ID: ${WORKER_ID})`);
   console.log(`  Name:    ${cfg.workerName}`);
   console.log(`  Server:  ${cfg.serverUrl || '(not configured)'}`);
   console.log(`  Redis:   ${cfg.redisUrl}`);
