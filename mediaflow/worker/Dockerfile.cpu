@@ -3,7 +3,7 @@ FROM node:20-alpine
 RUN apk add --no-cache ffmpeg python3 make g++
 
 WORKDIR /app
-COPY package.json .
+COPY worker/package.json .
 RUN npm install --production
 
 # Worker shares processors and libs from the server source tree

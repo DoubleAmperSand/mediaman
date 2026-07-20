@@ -11,7 +11,7 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-COPY package.json .
+COPY worker/package.json .
 RUN npm install --production
 
 # Worker shares processors and libs from the server source tree
