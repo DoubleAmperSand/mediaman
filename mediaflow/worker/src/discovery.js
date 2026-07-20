@@ -1,4 +1,5 @@
 import { createSocket } from 'dgram';
+import { networkInterfaces } from 'os';
 
 const MULTICAST_ADDR = '239.255.42.42';
 const DISCOVERY_PORT = 7654;
@@ -34,7 +35,6 @@ export function startDiscoveryListener(onServerFound) {
 }
 
 export function getLocalIp() {
-  const { networkInterfaces } = await import('os');
   const nets = networkInterfaces();
   for (const name of Object.keys(nets)) {
     for (const net of nets[name]) {
