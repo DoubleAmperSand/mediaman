@@ -1,6 +1,7 @@
-import { existsSync, readFileSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { dirname } from 'path';
 
-const CONFIG_PATH = process.env.CONFIG_PATH || '/workspace/worker-config.json';
+const CONFIG_PATH = process.env.CONFIG_PATH || '/app/data/worker-config.json';
 
 const defaults = {
   serverUrl:     process.env.SERVER_URL     || '',
@@ -21,5 +22,10 @@ export function loadConfig() {
 }
 
 export function saveConfig(cfg) {
-  writeFileSync(CONFIG_PATH, JSON.stringify(cfg, null, 2));
+  try {
+    mkdirSync(dirname(CONFIG_PATH), { recursive: true });
+    writeFileSync(CONFIG_PATH, JSON.stringify(cfg, null, 2));
+  } catch (err) {
+    console.error('Failed to save config:', err.message);
+  }
 }

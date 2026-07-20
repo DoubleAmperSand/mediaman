@@ -1,31 +1,28 @@
 # Deploy this file on each remote worker machine.
 #
 # Pre-requisites on the worker host:
-#   1. Install the NVIDIA Container Toolkit:
-#        https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html
-#      On Ubuntu: sudo apt-get install -y nvidia-container-toolkit
-#                 sudo systemctl restart docker
+#   1. Install the NVIDIA Container Toolkit
+#      On Ubuntu: sudo apt-get install -y nvidia-container-toolkit && sudo systemctl restart docker
 #
 #   2. Mount the Unraid NFS share at /mnt/user:
 #        sudo mount -t nfs 192.168.1.116:/mnt/user /mnt/user
-#      Or add to /etc/fstab for persistence:
-#        192.168.1.116:/mnt/user  /mnt/user  nfs  defaults,_netdev,rw,hard,intr,rsize=1048576,wsize=1048576  0 0
 #
-# Start: docker compose -f docker-compose.worker.yml up -d
-# Stop:  docker compose -f docker-compose.worker.yml down
+# First run:  docker-compose -f docker-compose.worker.yml up -d
+# Update:     docker-compose -f docker-compose.worker.yml pull && docker-compose -f docker-compose.worker.yml up -d
 
 services:
   worker:
-    build: ./server               # Same image as the server — all processors are shared
-    command: node src/worker.js   # Dedicated worker entrypoint (no Express, no Socket.io)
+    image: ghcr.io/doubleampersand/mediaman-worker:latest
+    container_name: Mediaman-Worker
     volumes:
-      - /mnt/user:/mnt/user:rw   # NFS mount — must match the path prefix in the DB
+      - /mnt/user:/mnt/user:rw
+      - worker_data:/app/data
       - worker_tmp:/tmp/mediaman-work
     environment:
-      - REDIS_URL=redis://192.168.1.116:6379   # Point at the Unraid server's Redis
-      - WORKER_TEMP_DIR=/tmp/mediaman-work     # Triggers copy-locally encode mode
-      - WORKER_NAME=${WORKER_NAME:-worker}     # Set per-machine: WORKER_NAME=worker-2
-      - HAS_GPU=${HAS_GPU:-false}              # Set to true on GPU-equipped workers
+      - REDIS_URL=redis://192.168.1.116:6379
+      - WORKER_TEMP_DIR=/tmp/mediaman-work
+      - WORKER_NAME=${WORKER_NAME:-worker}
+      - HAS_GPU=${HAS_GPU:-false}
       - MAX_CONCURRENT=${MAX_CONCURRENT:-2}
       - NVIDIA_DRIVER_CAPABILITIES=video,compute,utility
       - NVIDIA_VISIBLE_DEVICES=all
@@ -38,10 +35,10 @@ services:
     restart: unless-stopped
 
 volumes:
+  worker_data:
   worker_tmp:
     driver: local
     driver_opts:
       type: tmpfs
       device: tmpfs
-      o: size=200g    # Adjust to the worker's available RAM or use a fast local disk
-                      # For disk-backed temp: remove driver_opts and use a host bind mount
+      o: size=200g
