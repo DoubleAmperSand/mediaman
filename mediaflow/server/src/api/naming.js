@@ -84,6 +84,8 @@ function applyPattern(pattern, parsed, row) {
   return result + ext;
 }
 
+export { parseFilename, applyPattern };
+
 // ---------- routes ----------
 
 // POST /api/naming/preview

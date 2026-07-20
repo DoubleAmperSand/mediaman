@@ -1,6 +1,6 @@
-import { useEffect, useState, useCallback } from 'react';
-import { Search, ScanLine, ChevronDown, ChevronUp, RefreshCw, Cpu, ExternalLink, X, CheckCircle2, Play, AlertTriangle } from 'lucide-react';
-import { media as mediaApi, libraries as librariesApi, jobs as jobsApi } from '../lib/api.js';
+import { useEffect, useState, useCallback, useRef } from 'react';
+import { Search, ScanLine, ChevronDown, ChevronUp, RefreshCw, Cpu, ExternalLink, X, CheckCircle2, Play, AlertTriangle, Workflow, Loader2 } from 'lucide-react';
+import { media as mediaApi, libraries as librariesApi, jobs as jobsApi, automation as autoApi } from '../lib/api.js';
 import { useJobComplete } from '../hooks/useJobEvents.js';
 import { formatBytes, formatDuration, formatBitrate, resolutionLabel, resolutionColor, codecColor, cn } from '../lib/utils.js';
 import MediaDetail from '../components/MediaDetail.jsx';
@@ -26,6 +26,11 @@ export default function Library() {
   const [playerItem, setPlayerItem] = useState(null);
   const [encodeFiles, setEncodeFiles] = useState(null); // null = modal closed
   const [toast, setToast] = useState(null); // { message } — auto-dismisses
+  const [workflows, setWorkflows]           = useState([]);
+  const [showWorkflowPicker, setShowWorkflowPicker] = useState(false); // for batch toolbar
+  const [rowWorkflowPicker, setRowWorkflowPicker]   = useState(null);  // mediaId of row picker
+  const [runningWorkflow, setRunningWorkflow]       = useState(false);
+  const wfPickerRef = useRef(null);
 
   function showToast(message) {
     setToast({ message });
@@ -56,6 +61,23 @@ export default function Library() {
   useEffect(() => { fetchMedia(); }, [fetchMedia]);
   useEffect(() => { librariesApi.list().then(setLibraries).catch(() => {}); }, []);
   useEffect(() => { mediaApi.badMetadataCount().then(r => setBadMetaCount(r.count)).catch(() => {}); }, []);
+  useEffect(() => {
+    autoApi.list().then(all => {
+      setWorkflows(all.filter(wf =>
+        wf.enabled && wf.flow_json?.nodes?.some(n => n.data?.triggerType === 'manual')
+      ));
+    }).catch(() => {});
+  }, []);
+  useEffect(() => {
+    function handleClick(e) {
+      if (wfPickerRef.current && !wfPickerRef.current.contains(e.target)) {
+        setShowWorkflowPicker(false);
+        setRowWorkflowPicker(null);
+      }
+    }
+    document.addEventListener('mousedown', handleClick);
+    return () => document.removeEventListener('mousedown', handleClick);
+  }, []);
   useJobComplete('scan', fetchMedia);
 
   function toggleSort(col) {
@@ -75,6 +97,26 @@ export default function Library() {
 
   async function quickVerify(row) {
     await jobsApi.verify({ mediaId: row.id });
+  }
+
+  async function runWorkflowOnFiles(workflowId, mediaIds) {
+    setRunningWorkflow(true);
+    setShowWorkflowPicker(false);
+    setRowWorkflowPicker(null);
+    try {
+      let totalJobs = 0;
+      for (const id of mediaIds) {
+        const r = await autoApi.run(workflowId, id);
+        totalJobs += r.jobsQueued ?? 0;
+      }
+      const wf = workflows.find(w => w.id === workflowId);
+      showToast(`"${wf?.name}" queued ${totalJobs} job${totalJobs !== 1 ? 's' : ''} for ${mediaIds.length} file${mediaIds.length !== 1 ? 's' : ''}`);
+      setSelected(new Set());
+    } catch {
+      showToast('Failed to run workflow — check the Automation page');
+    } finally {
+      setRunningWorkflow(false);
+    }
   }
 
   const SortIcon = ({ col }) => filters.sort === col
@@ -147,6 +189,39 @@ export default function Library() {
           <span className="text-indigo-500 text-sm">·</span>
           <span className="text-indigo-400 text-sm">{formatBytes(selectedRows.reduce((s, r) => s + (r.size || 0), 0))}</span>
           <div className="flex-1" />
+
+          {/* Workflow picker */}
+          {workflows.length > 0 && (
+            <div className="relative" ref={wfPickerRef}>
+              <button
+                onClick={() => setShowWorkflowPicker(v => !v)}
+                disabled={runningWorkflow}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-surface-700 hover:bg-surface-600 border border-indigo-500/30 text-indigo-300 hover:text-indigo-200 rounded-lg text-xs font-medium transition-colors disabled:opacity-50"
+              >
+                {runningWorkflow ? <Loader2 size={13} className="animate-spin" /> : <Workflow size={13} />}
+                Run Workflow
+                <ChevronDown size={11} className={cn('transition-transform', showWorkflowPicker ? 'rotate-180' : '')} />
+              </button>
+              {showWorkflowPicker && (
+                <div className="absolute right-0 top-full mt-1 w-64 bg-surface-800 border border-border rounded-xl shadow-2xl z-50 overflow-hidden">
+                  <p className="text-text-muted text-[10px] font-semibold uppercase tracking-widest px-3 pt-3 pb-1.5">
+                    Choose workflow — {selected.size} file{selected.size !== 1 ? 's' : ''}
+                  </p>
+                  {workflows.map(wf => (
+                    <button key={wf.id}
+                      onClick={() => runWorkflowOnFiles(wf.id, [...selected])}
+                      className="w-full text-left px-3 py-2.5 hover:bg-surface-700 transition-colors border-t border-border/50 first:border-0">
+                      <p className="text-text-primary text-sm font-medium">{wf.name}</p>
+                      <p className="text-text-muted text-xs mt-0.5">
+                        {wf.flow_json?.nodes?.filter(n => n.data?.type === 'action').length ?? 0} action{(wf.flow_json?.nodes?.filter(n => n.data?.type === 'action').length ?? 0) !== 1 ? 's' : ''}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           <button
             onClick={() => setEncodeFiles(selectedRows)}
             className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-medium transition-colors"
@@ -245,6 +320,27 @@ export default function Library() {
                       <button title="Play" onClick={() => setPlayerItem(row)} className="p-1.5 rounded hover:bg-purple-500/20 text-text-muted hover:text-purple-400 transition-colors">
                         <Play size={14} />
                       </button>
+                      {workflows.length > 0 && (
+                        <div className="relative">
+                          <button title="Run workflow"
+                            onClick={() => setRowWorkflowPicker(p => p === row.id ? null : row.id)}
+                            className="p-1.5 rounded hover:bg-emerald-500/20 text-text-muted hover:text-emerald-400 transition-colors">
+                            <Workflow size={14} />
+                          </button>
+                          {rowWorkflowPicker === row.id && (
+                            <div ref={wfPickerRef} className="absolute right-0 top-full mt-1 w-56 bg-surface-800 border border-border rounded-xl shadow-2xl z-50 overflow-hidden">
+                              <p className="text-text-muted text-[10px] font-semibold uppercase tracking-widest px-3 pt-2.5 pb-1">Run workflow</p>
+                              {workflows.map(wf => (
+                                <button key={wf.id}
+                                  onClick={() => runWorkflowOnFiles(wf.id, [row.id])}
+                                  className="w-full text-left px-3 py-2.5 hover:bg-surface-700 transition-colors border-t border-border/50 first:border-0">
+                                  <p className="text-text-primary text-sm">{wf.name}</p>
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </td>
                 </tr>

@@ -1,41 +1,47 @@
 import { Router } from 'express';
 import { handleArrImport } from '../lib/scheduler.js';
+import { runWorkflowsForEvent } from '../lib/workflow-engine.js';
+import db from '../db/index.js';
 
 const router = Router();
 
-// Sonarr "On Import" webhook — configure in Sonarr: Settings → Connect → Webhook
+// Sonarr "On Import" webhook
 router.post('/sonarr', async (req, res) => {
-  try {
-    const { eventType, episodeFile } = req.body;
-    if (eventType !== 'Download' && eventType !== 'EpisodeFileRenamed') {
-      return res.json({ ok: true, skipped: true });
-    }
-    const filePath = episodeFile?.path;
-    if (!filePath) return res.status(400).json({ error: 'No file path in payload' });
+  const { eventType, episodeFile, movieFile, renamedEpisodeFiles } = req.body;
+  if (!['Download', 'EpisodeFileRenamed'].includes(eventType)) {
+    return res.json({ ok: true, skipped: true });
+  }
 
-    res.json({ ok: true }); // respond immediately; process async
-    await handleArrImport(filePath);
-  } catch (err) {
-    console.warn('[webhook/sonarr]', err.message);
-    res.json({ ok: false, error: err.message });
+  const filePath = episodeFile?.path || renamedEpisodeFiles?.[0]?.path;
+  if (!filePath) return res.status(400).json({ error: 'No file path in payload' });
+
+  res.json({ ok: true });
+
+  try { await handleArrImport(filePath); } catch (e) { console.warn('[webhook/sonarr] scan:', e.message); }
+
+  const media = db.prepare('SELECT id FROM media_files WHERE path = ?').get(filePath);
+  if (media) {
+    runWorkflowsForEvent('sonarr', media.id).catch(e => console.warn('[webhook/sonarr] workflows:', e.message));
   }
 });
 
-// Radarr "On Import" webhook — configure in Radarr: Settings → Connect → Webhook
+// Radarr "On Import" webhook
 router.post('/radarr', async (req, res) => {
-  try {
-    const { eventType, movieFile } = req.body;
-    if (eventType !== 'Download') {
-      return res.json({ ok: true, skipped: true });
-    }
-    const filePath = movieFile?.path;
-    if (!filePath) return res.status(400).json({ error: 'No file path in payload' });
+  const { eventType, movieFile } = req.body;
+  if (eventType !== 'Download') {
+    return res.json({ ok: true, skipped: true });
+  }
 
-    res.json({ ok: true });
-    await handleArrImport(filePath);
-  } catch (err) {
-    console.warn('[webhook/radarr]', err.message);
-    res.json({ ok: false, error: err.message });
+  const filePath = movieFile?.path;
+  if (!filePath) return res.status(400).json({ error: 'No file path in payload' });
+
+  res.json({ ok: true });
+
+  try { await handleArrImport(filePath); } catch (e) { console.warn('[webhook/radarr] scan:', e.message); }
+
+  const media = db.prepare('SELECT id FROM media_files WHERE path = ?').get(filePath);
+  if (media) {
+    runWorkflowsForEvent('radarr', media.id).catch(e => console.warn('[webhook/radarr] workflows:', e.message));
   }
 });
 

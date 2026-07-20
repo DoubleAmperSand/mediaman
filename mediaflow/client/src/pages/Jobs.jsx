@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef, useCallback } from 'react';
 import {
   Clock, CheckCircle2, XCircle, Loader2, ListOrdered,
-  Cpu, ScanLine, Volume2, Subtitles, Film, Trash2, RefreshCw, Globe, Wrench, Flame
+  Cpu, ScanLine, Volume2, Subtitles, Film, Trash2, RefreshCw, Globe, Wrench, Flame, RotateCcw
 } from 'lucide-react';
 import { jobs as jobsApi } from '../lib/api.js';
 import { formatBytes, timeAgo, cn } from '../lib/utils.js';
@@ -64,7 +64,7 @@ export default function Jobs() {
   }, []);
 
   useEffect(() => {
-    fetchJobs(tab === 'history' ? undefined : tab === 'all' ? undefined : tab);
+    fetchJobs();
 
     function onActive({ jobId }) {
       startTimesRef.current[jobId] = Date.now();
@@ -111,6 +111,15 @@ export default function Jobs() {
     }
   }
 
+  async function retryJob(id) {
+    try {
+      await jobsApi.retry(id);
+      setJobs(prev => prev.map(j => j.id === id ? { ...j, status: 'pending', error: null, progress: 0 } : j));
+    } catch (err) {
+      alert(err.response?.data?.error || 'Cannot retry this job');
+    }
+  }
+
   // Split into sections
   const active   = jobs.filter(j => j.status === 'active');
   const pending  = jobs.filter(j => j.status === 'pending');
@@ -130,7 +139,7 @@ export default function Jobs() {
           <p className="text-text-secondary text-sm mt-0.5">{total.toLocaleString()} total jobs</p>
         </div>
         <button
-          onClick={() => fetchJobs(tab)}
+          onClick={() => fetchJobs()}
           className="flex items-center gap-2 px-3 py-2 bg-surface-700 hover:bg-surface-600 text-text-secondary hover:text-text-primary rounded-lg text-sm transition-colors"
         >
           <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
@@ -185,7 +194,7 @@ export default function Jobs() {
           {/* History */}
           {(tab === 'history' || tab === 'all') && done.length > 0 && (
             <Section title="History" count={done.length}>
-              {done.map(job => <JobCard key={job.id} job={job} onCancel={cancelJob} compact />)}
+              {done.map(job => <JobCard key={job.id} job={job} onCancel={cancelJob} onRetry={retryJob} compact />)}
             </Section>
           )}
         </div>
@@ -206,7 +215,7 @@ function Section({ title, count, children }) {
   );
 }
 
-function JobCard({ job, onCancel, compact }) {
+function JobCard({ job, onCancel, onRetry, compact }) {
   const meta = TYPE_META[job.type] || { label: job.type, icon: ListOrdered, color: 'bg-surface-700 text-text-secondary' };
   const Icon = meta.icon;
 
@@ -286,16 +295,27 @@ function JobCard({ job, onCancel, compact }) {
           )}
         </div>
 
-        {/* Cancel button */}
-        {canCancel && (
-          <button
-            onClick={() => onCancel(job.id)}
-            title="Cancel job"
-            className="p-1.5 text-text-muted hover:text-red-400 hover:bg-red-500/10 rounded transition-colors flex-shrink-0"
-          >
-            <Trash2 size={13} />
-          </button>
-        )}
+        {/* Action buttons */}
+        <div className="flex items-center gap-1 flex-shrink-0">
+          {job.status === 'failed' && onRetry && (
+            <button
+              onClick={() => onRetry(job.id)}
+              title="Retry job"
+              className="p-1.5 text-text-muted hover:text-indigo-400 hover:bg-indigo-500/10 rounded transition-colors"
+            >
+              <RotateCcw size={13} />
+            </button>
+          )}
+          {canCancel && (
+            <button
+              onClick={() => onCancel(job.id)}
+              title="Cancel job"
+              className="p-1.5 text-text-muted hover:text-red-400 hover:bg-red-500/10 rounded transition-colors"
+            >
+              <Trash2 size={13} />
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

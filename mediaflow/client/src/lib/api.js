@@ -52,6 +52,7 @@ export const jobs = {
   subtitleRemove: (data) => api.post('/jobs/subtitle-remove', data).then(r => r.data),
   trackRemove: (data) => api.post('/jobs/track-remove', data).then(r => r.data),
   cancel: (id) => api.delete(`/jobs/${id}`).then(r => r.data),
+  retry:  (id) => api.post(`/jobs/${id}/retry`).then(r => r.data),
   foreignScan:  (data) => api.post('/jobs/foreign-scan', data).then(r => r.data),
   subtitleBurn: (data) => api.post('/jobs/subtitle-burn', data).then(r => r.data)
 };
@@ -85,5 +86,14 @@ export const browse = {
 
 export const health = () => api.get('/health').then(r => r.data);
 export const healthDetailed = () => api.get('/health/detailed').then(r => r.data);
+
+export const automation = {
+  list:            ()                => api.get('/automation/workflows').then(r => r.data),
+  create:          (data)            => api.post('/automation/workflows', data).then(r => r.data),
+  update:          (id, data)        => api.put(`/automation/workflows/${id}`, data).then(r => r.data),
+  remove:          (id)              => api.delete(`/automation/workflows/${id}`).then(r => r.data),
+  run:             (id, mediaId)     => api.post(`/automation/workflows/${id}/run`, { mediaId }).then(r => r.data),
+  registerWebhook: (data)            => api.post('/automation/register-webhook', data).then(r => r.data),
+};
 
 export default api;

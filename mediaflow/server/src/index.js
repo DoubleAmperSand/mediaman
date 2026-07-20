@@ -18,6 +18,7 @@ import audiotoolsRouter from './api/audiotools.js';
 import browseRouter from './api/browse.js';
 import webhooksRouter from './api/webhooks.js';
 import servicesRouter from './api/services.js';
+import automationRouter from './api/automation.js';
 import {
   scanEvents, encodeEvents, verifyEvents, audioRemoveEvents,
   subtitleExtEvents, foreignScanEvents, subtitleBurnEvents,
@@ -28,6 +29,7 @@ import { checkNvencAvailable } from './lib/ffmpeg.js';
 import { notify } from './lib/notifications.js';
 import { initScheduler } from './lib/scheduler.js';
 import { startDiscoveryBroadcast } from './lib/discovery.js';
+import { advanceWorkflowOnJobComplete, failWorkflowOnJobFailed } from './lib/workflow-engine.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3001;
@@ -51,6 +53,7 @@ app.use('/api/audiotools', audiotoolsRouter);
 app.use('/api/browse', browseRouter);
 app.use('/api/webhooks', webhooksRouter);
 app.use('/api/services', servicesRouter);
+app.use('/api/automation', automationRouter);
 
 app.get('/api/health', async (req, res) => {
   const nvenc = await checkNvencAvailable();
@@ -165,6 +168,8 @@ function bridgeQueueEvents(events, type) {
 
     if (type === 'encode') notify('encode_done', { ...jobData, result: returnvalue });
     else if (type === 'scan') notify('scan_done', { ...jobData, result: returnvalue });
+
+    advanceWorkflowOnJobComplete(jobId).catch(e => console.warn('[workflow-advance]', e.message));
   });
 
   events.on('failed', ({ jobId, failedReason }) => {
@@ -178,6 +183,8 @@ function bridgeQueueEvents(events, type) {
     if (type === 'encode') notify('encode_fail', { ...jobData, error: failedReason });
     else if (type === 'verify') notify('verify_fail', { ...jobData, error: failedReason });
     else notify('job_fail', { ...jobData, type, error: failedReason });
+
+    failWorkflowOnJobFailed(jobId);
   });
 
   events.on('active', ({ jobId }) => {

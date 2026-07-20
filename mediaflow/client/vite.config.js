@@ -7,8 +7,8 @@ export default defineConfig({
     port: 5173,
     host: true,
     proxy: {
-      '/api': { target: 'http://localhost:3001', changeOrigin: true },
-      '/socket.io': { target: 'http://localhost:3001', ws: true }
+      '/api': { target: 'http://localhost:8080', changeOrigin: true },
+      '/socket.io': { target: 'http://localhost:8080', ws: true }
     }
   },
   build: {

@@ -1,14 +1,14 @@
 import { NavLink, Outlet } from 'react-router-dom';
-import { FolderOpen, Cpu, Gauge, Bell, Zap, Server } from 'lucide-react';
+import { FolderOpen, Cpu, Gauge, Bell, CalendarClock, Server } from 'lucide-react';
 import { cn } from '../lib/utils.js';
 
 const NAV = [
-  { to: '/settings/libraries',   icon: FolderOpen, label: 'Libraries'    },
-  { to: '/settings/encoding',    icon: Cpu,        label: 'Encoding'     },
-  { to: '/settings/performance', icon: Gauge,      label: 'Performance'  },
-  { to: '/settings/automation',  icon: Zap,        label: 'Automation'   },
-  { to: '/settings/services',    icon: Server,     label: 'Services'     },
-  { to: '/settings/alerts',      icon: Bell,       label: 'Alerts'       },
+  { to: '/settings/libraries',   icon: FolderOpen,    label: 'Libraries'   },
+  { to: '/settings/encoding',    icon: Cpu,            label: 'Encoding'    },
+  { to: '/settings/performance', icon: Gauge,          label: 'Performance' },
+  { to: '/settings/schedule',    icon: CalendarClock,  label: 'Schedule'    },
+  { to: '/settings/services',    icon: Server,         label: 'Services'    },
+  { to: '/settings/alerts',      icon: Bell,           label: 'Alerts'      },
 ];
 
 export default function Settings() {

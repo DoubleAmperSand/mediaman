@@ -17,6 +17,9 @@ router.post('/register', (req, res) => {
   const { id, name, host, has_gpu = 0, max_concurrent = 2, control_url } = req.body;
   if (!id) return res.status(400).json({ error: 'id required' });
 
+  // Replace any prior entries with the same name — a new registration means the old container is gone
+  db.prepare(`DELETE FROM workers WHERE name = ? AND id != ?`).run(name || id, id);
+
   db.prepare(`
     INSERT INTO workers (id, name, host, has_gpu, max_concurrent, control_url, status, last_heartbeat)
     VALUES (?, ?, ?, ?, ?, ?, 'online', CURRENT_TIMESTAMP)

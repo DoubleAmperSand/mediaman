@@ -1,22 +1,56 @@
-import { NavLink } from 'react-router-dom';
+import { useState } from 'react';
+import { NavLink, useLocation } from 'react-router-dom';
 import {
-  LayoutDashboard, Film, BarChart3, Volume2, ListVideo, Server, Settings, ShieldCheck, Tag, Globe
+  LayoutDashboard, Film, BarChart3, Volume2, ListVideo, Server, Settings,
+  ShieldCheck, Tag, Globe, Wrench, ChevronDown, Workflow
 } from 'lucide-react';
 import { cn } from '../lib/utils.js';
 
-const nav = [
-  { to: '/',         icon: LayoutDashboard, label: 'Dashboard'    },
-  { to: '/library',  icon: Film,            label: 'Library'      },
-  { to: '/analyze',  icon: BarChart3,       label: 'Analyze'      },
-  { to: '/audio',    icon: Volume2,         label: 'Audio & Subs' },
-  { to: '/foreign',  icon: Globe,           label: 'Foreign Lang' },
-  { to: '/verify',   icon: ShieldCheck,     label: 'Verify'       },
-  { to: '/naming',   icon: Tag,             label: 'Naming'       },
-  { to: '/jobs',     icon: ListVideo,       label: 'Jobs'         },
-  { to: '/workers',  icon: Server,          label: 'Workers'      },
+const mainNav = [
+  { to: '/',           icon: LayoutDashboard, label: 'Dashboard'  },
+  { to: '/library',    icon: Film,            label: 'Library'    },
+  { to: '/analyze',    icon: BarChart3,       label: 'Analyze'    },
+  { to: '/automation', icon: Workflow,        label: 'Automation' },
+  { to: '/jobs',       icon: ListVideo,       label: 'Jobs'       },
+  { to: '/workers',    icon: Server,          label: 'Workers'    },
 ];
 
+const toolsNav = [
+  { to: '/audio',   icon: Volume2,    label: 'Audio & Subs' },
+  { to: '/foreign', icon: Globe,      label: 'Foreign Lang' },
+  { to: '/verify',  icon: ShieldCheck, label: 'Verify'      },
+  { to: '/naming',  icon: Tag,        label: 'Naming'       },
+];
+
+const TOOL_PATHS = toolsNav.map(t => t.to);
+
+function NavItem({ to, icon: Icon, label, end }) {
+  return (
+    <NavLink
+      to={to}
+      end={end}
+      className={({ isActive }) => cn(
+        'flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors',
+        isActive
+          ? 'bg-indigo-600/20 text-indigo-300 font-medium'
+          : 'text-text-secondary hover:text-text-primary hover:bg-surface-800'
+      )}
+    >
+      {({ isActive }) => (
+        <>
+          <Icon size={17} className={isActive ? 'text-indigo-400' : ''} />
+          {label}
+        </>
+      )}
+    </NavLink>
+  );
+}
+
 export default function Sidebar() {
+  const location = useLocation();
+  const toolsActive = TOOL_PATHS.some(p => location.pathname.startsWith(p));
+  const [toolsOpen, setToolsOpen] = useState(toolsActive);
+
   return (
     <aside className="fixed left-0 top-0 h-screen h-[100dvh] w-56 bg-surface-950 border-r border-border flex flex-col z-20">
       {/* Logo */}
@@ -30,26 +64,37 @@ export default function Sidebar() {
 
       {/* Navigation */}
       <nav className="flex-1 px-2 py-4 space-y-0.5 overflow-y-auto">
-        {nav.map(({ to, icon: Icon, label }) => (
-          <NavLink
-            key={to}
-            to={to}
-            end={to === '/'}
-            className={({ isActive }) => cn(
-              'flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors',
-              isActive
+        {mainNav.map(({ to, icon, label }) => (
+          <NavItem key={to} to={to} icon={icon} label={label} end={to === '/'} />
+        ))}
+
+        {/* Tools group */}
+        <div className="pt-1">
+          <button
+            onClick={() => setToolsOpen(v => !v)}
+            className={cn(
+              'w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors',
+              toolsActive
                 ? 'bg-indigo-600/20 text-indigo-300 font-medium'
                 : 'text-text-secondary hover:text-text-primary hover:bg-surface-800'
             )}
           >
-            {({ isActive }) => (
-              <>
-                <Icon size={17} className={isActive ? 'text-indigo-400' : ''} />
-                {label}
-              </>
-            )}
-          </NavLink>
-        ))}
+            <Wrench size={17} className={toolsActive ? 'text-indigo-400' : ''} />
+            <span className="flex-1 text-left">Tools</span>
+            <ChevronDown
+              size={14}
+              className={cn('transition-transform', toolsOpen ? 'rotate-180' : '')}
+            />
+          </button>
+
+          {toolsOpen && (
+            <div className="mt-0.5 ml-3 pl-3 border-l border-border space-y-0.5">
+              {toolsNav.map(({ to, icon, label }) => (
+                <NavItem key={to} to={to} icon={icon} label={label} />
+              ))}
+            </div>
+          )}
+        </div>
       </nav>
 
       {/* Bottom bar — version + settings */}

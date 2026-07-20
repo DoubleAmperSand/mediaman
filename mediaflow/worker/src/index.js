@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { Worker }        from 'bullmq';
+import { Worker, Queue } from 'bullmq';
 import IORedis           from 'ioredis';
 import { v4 as uuidv4 } from 'uuid';
 import express           from 'express';
@@ -11,11 +11,18 @@ import { loadConfig, saveConfig } from './config.js';
 import { startDiscoveryListener } from './discovery.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const WORKER_ID = uuidv4();
 const startedAt = Date.now();
 
 // ── Config ────────────────────────────────────────────────────────────────────
 let cfg = loadConfig();
+
+// Persist the worker ID across restarts so the server doesn't accumulate stale entries
+if (!cfg.workerId) {
+  cfg.workerId = uuidv4();
+  saveConfig(cfg);
+}
+const WORKER_ID = cfg.workerId;
+
 if (!cfg.workerName) cfg.workerName = `worker-${WORKER_ID.slice(0, 8)}`;
 
 function getLocalIp() {
@@ -550,11 +557,13 @@ async function main() {
   // Heartbeat + queue stats every 10s
   setInterval(async () => {
     await heartbeat();
-    // Collect queue counts from BullMQ workers' internal queues
+    // Collect queue counts from Redis for each active worker queue
     const stats = [];
     for (const w of bullWorkers) {
       try {
-        const counts = await w.getQueue().getJobCounts('waiting', 'active');
+        const q = new Queue(w.name, { connection: makeConnection() });
+        const counts = await q.getJobCounts('waiting', 'active');
+        await q.close();
         stats.push({ name: w.name, waiting: counts.waiting || 0, active: counts.active || 0 });
       } catch (_) {}
     }

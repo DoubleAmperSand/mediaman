@@ -15,7 +15,8 @@ import Notifications from './pages/Notifications.jsx';
 import Libraries from './pages/settings/Libraries.jsx';
 import Encoding from './pages/settings/Encoding.jsx';
 import Performance from './pages/settings/Performance.jsx';
-import Automation from './pages/settings/Automation.jsx';
+import Schedule from './pages/settings/Schedule.jsx';
+import AutomationPage from './pages/Automation.jsx';
 import Services from './pages/settings/Services.jsx';
 
 export default function App() {
@@ -23,7 +24,7 @@ export default function App() {
     <BrowserRouter>
       <div className="flex h-screen bg-surface-900 overflow-hidden">
         <Sidebar />
-        <main className="flex-1 ml-56 overflow-y-auto">
+        <main className="flex-1 ml-56 overflow-y-auto flex flex-col">
           <Routes>
             <Route path="/" element={<Dashboard />} />
             <Route path="/library" element={<Library />} />
@@ -31,6 +32,7 @@ export default function App() {
             <Route path="/audio" element={<AudioSubs />} />
             <Route path="/jobs" element={<Jobs />} />
             <Route path="/workers" element={<Workers />} />
+            <Route path="/automation" element={<AutomationPage />} />
             <Route path="/verify" element={<Verify />} />
             <Route path="/naming" element={<Naming />} />
             <Route path="/foreign" element={<Foreign />} />
@@ -39,7 +41,8 @@ export default function App() {
               <Route path="libraries"   element={<Libraries />} />
               <Route path="encoding"    element={<Encoding />} />
               <Route path="performance" element={<Performance />} />
-              <Route path="automation"  element={<Automation />} />
+              <Route path="schedule"    element={<Schedule />} />
+              <Route path="automation"  element={<Navigate to="/settings/schedule" replace />} />
               <Route path="services"    element={<Services />} />
               <Route path="alerts"      element={<Notifications />} />
               <Route path="notifications" element={<Navigate to="/settings/alerts" replace />} />

@@ -1,5 +1,5 @@
-import { rename, unlink, copyFile, mkdir, rm, readdir, readlink } from 'fs/promises';
-import { realpathSync } from 'fs';
+import { rename, unlink, copyFile, mkdir, rm, readdir, readlink, access, stat } from 'fs/promises';
+import { constants, realpathSync } from 'fs';
 import { dirname, basename, extname, join } from 'path';
 import { encodeFile, verifyFile, checkNvencAvailable } from '../lib/ffmpeg.js';
 import { notifyPlex } from '../lib/plex.js';
@@ -53,6 +53,26 @@ async function waitForFileFree(filePath, job, { maxWaitMs = 300_000, pollMs = 15
 
 export default async function encodeProcessor(job) {
   let { mediaId, filePath, codec, crf, preset, useCuda, container, speed, gpu } = job.data;
+
+  // Pre-flight: verify source file is readable before touching anything.
+  // This catches two cases early: (a) file deleted/moved since the job was queued,
+  // (b) server worker that can't access /Media — fail immediately with a clear message
+  // rather than letting FFmpeg report a cryptic "no such file" after spawning.
+  try {
+    await access(filePath, constants.R_OK);
+  } catch {
+    throw new Error(
+      `Source file not accessible: ${basename(filePath)}. ` +
+      `The file may have been moved or deleted, or this worker cannot reach the media path. ` +
+      `If your media is on a NAS, ensure a worker node with NAS access is running.`
+    );
+  }
+
+  // Safety check: refuse to encode a file that looks like a previous temp output
+  // (guards against double-encoding a partially-complete encode left on disk).
+  if (basename(filePath).includes('.mediaman-')) {
+    throw new Error(`Refusing to encode a mediaman temp file: ${basename(filePath)}`);
+  }
 
   // Auto-fallback: if CUDA was requested but NVENC isn't available, switch to CPU
   let gpuFallback = false;
@@ -129,12 +149,21 @@ async function encodeWithLocalCopy(job, { mediaId, filePath, codec, crf, preset,
 
     // Stage 4: Copy verified output back to NAS with a temp name (88 → 95%)
     await copyFile(localOutput, nasTemp);
+    // Sanity check: ensure the NAS temp file was actually written and is non-zero
+    const nasTempStat = await stat(nasTemp);
+    if (nasTempStat.size === 0) {
+      throw new Error(`Encoded output was written to NAS but is empty — aborting swap. Original is untouched.`);
+    }
     await job.updateProgress(95);
 
     // Stage 5: Wait for file to be free, then atomically replace original (95 → 100%)
     // rename() on Linux atomically replaces the target — no window where the file is absent.
     // Any process that already has the original open keeps its fd valid until it closes.
     await waitForFileFree(filePath, job);
+    // Verify the original still exists immediately before the swap — fail loudly if it's gone
+    await access(filePath, constants.R_OK).catch(() => {
+      throw new Error(`Original file disappeared before swap: ${basename(filePath)}. Encoded output saved as ${basename(nasTemp)} — rename it manually to recover.`);
+    });
     await rename(nasTemp, filePath);
 
     db.prepare(`
@@ -161,47 +190,59 @@ async function encodeWithLocalCopy(job, { mediaId, filePath, codec, crf, preset,
 // Encodes to a sibling temp file, verifies, then atomically replaces original.
 async function encodeInPlace(job, { mediaId, filePath, codec, crf, preset, speed, useCuda, gpu, readrate, name, encodeExt, gpuFallback }) {
   const tempPath = join(dirname(filePath), `${name}.mediaman-encode${encodeExt}`);
+  let swapped = false;
 
-  // Stage 1: Encode (0 → 70%)
-  await encodeFile({
-    input: filePath,
-    output: tempPath,
-    codec, crf, preset, speed, useCuda, gpu, readrate,
-    jobId: job.id,
-    onProgress: async (pct) => {
-      await job.updateProgress(Math.round(pct * 0.70));
+  try {
+    // Stage 1: Encode (0 → 70%)
+    await encodeFile({
+      input: filePath,
+      output: tempPath,
+      codec, crf, preset, speed, useCuda, gpu, readrate,
+      jobId: job.id,
+      onProgress: async (pct) => {
+        await job.updateProgress(Math.round(pct * 0.70));
+      }
+    });
+    await job.updateProgress(70);
+
+    // Stage 2: Verify (70 → 95%)
+    const verify = await verifyFile(tempPath, {
+      onProgress: async (pct) => { await job.updateProgress(70 + Math.round(pct * 0.25)); }
+    });
+
+    if (verify.status === 'corrupt') {
+      throw new Error(
+        `Encoded file failed verification (${verify.errors.slice(0, 2).join('; ')}). ` +
+        `Original untouched. Temp file: ${tempPath}`
+      );
     }
-  });
-  await job.updateProgress(70);
+    await job.updateProgress(95);
 
-  // Stage 2: Verify (70 → 95%) — wide range so the bar ticks visibly during long verifies
-  const verify = await verifyFile(tempPath, {
-    onProgress: async (pct) => { await job.updateProgress(70 + Math.round(pct * 0.25)); }
-  });
+    // Stage 3: Atomically replace original (95 → 100%)
+    // Verify temp output is non-empty before doing anything destructive
+    const tempStat = await stat(tempPath);
+    if (tempStat.size === 0) {
+      throw new Error(`Encoded temp file is empty — aborting swap. Original is untouched at ${basename(filePath)}.`);
+    }
+    await waitForFileFree(filePath, job);
+    await rename(tempPath, filePath);
+    swapped = true;
 
-  if (verify.status === 'corrupt') {
-    // Leave temp file for inspection; original is untouched
-    throw new Error(
-      `Encoded file failed verification (${verify.errors.slice(0, 2).join('; ')}). ` +
-      `Original untouched. Temp file: ${tempPath}`
-    );
+    db.prepare(`
+      UPDATE media_files
+      SET scanned_at = NULL, quality_score = NULL, quality_notes = '[]', verified = 0, verify_status = NULL
+      WHERE id = ?
+    `).run(mediaId);
+
+    await notifyPlex(filePath);
+
+    await job.updateProgress(100);
+    return { codec, verifyStatus: verify.status, outputPath: filePath, gpuFallback };
+
+  } finally {
+    // Clean up temp file if the swap didn't complete (corrupt check failure, rename error, etc.)
+    if (!swapped) {
+      await unlink(tempPath).catch(() => {});
+    }
   }
-  await job.updateProgress(95);
-
-  // Stage 3: Wait for file to be free, then atomically replace original (90 → 100%)
-  // rename() on Linux atomically replaces the target — no window where the file is absent.
-  // Any process that already has the original open keeps its fd valid until it closes.
-  await waitForFileFree(filePath, job);
-  await rename(tempPath, filePath);
-
-  db.prepare(`
-    UPDATE media_files
-    SET scanned_at = NULL, quality_score = NULL, quality_notes = '[]', verified = 0, verify_status = NULL
-    WHERE id = ?
-  `).run(mediaId);
-
-  await notifyPlex(filePath);
-
-  await job.updateProgress(100);
-  return { codec, verifyStatus: verify.status, outputPath: filePath, gpuFallback };
 }

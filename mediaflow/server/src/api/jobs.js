@@ -46,6 +46,30 @@ router.get('/:id', (req, res) => {
   res.json({ ...job, data: JSON.parse(job.data || '{}'), result: job.result ? JSON.parse(job.result) : null });
 });
 
+router.post('/:id/retry', async (req, res) => {
+  const job = db.prepare('SELECT * FROM jobs WHERE id = ?').get(req.params.id);
+  if (!job) return res.status(404).json({ error: 'Not found' });
+  if (job.status !== 'failed') return res.status(400).json({ error: 'Only failed jobs can be retried' });
+
+  const queueMap = { encode: encodeQueue, verify: verifyQueue, scan: scanQueue, 'audio-remove': audioRemoveQueue, 'subtitle-extract': subtitleExtQueue, 'foreign-scan': foreignScanQueue, 'subtitle-burn': subtitleBurnQueue, 'subtitle-remove': subtitleRemoveQueue, 'track-remove': trackRemoveQueue, 'audio-sync': audioSyncQueue };
+  const q = queueMap[job.type];
+  if (!q) return res.status(400).json({ error: `Unknown job type: ${job.type}` });
+
+  try {
+    const data = JSON.parse(job.data || '{}');
+    const bullJob = await q.getJob(job.id);
+    if (bullJob) {
+      await bullJob.retry();
+    } else {
+      await q.add(job.type, data, { jobId: job.id });
+    }
+    db.prepare("UPDATE jobs SET status='pending', error=NULL, progress=0, result=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=?").run(job.id);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 router.delete('/:id', async (req, res) => {
   const job = db.prepare('SELECT * FROM jobs WHERE id = ?').get(req.params.id);
   if (!job) return res.status(404).json({ error: 'Not found' });

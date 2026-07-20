@@ -16,8 +16,9 @@ services:
     container_name: Mediaman-Worker
     volumes:
       - /mnt/user:/mnt/user:rw
+      - /mnt/user/Media:/Media:rw
+      - /mnt/user/MMTmp:/tmp/mediaman-work:rw
       - worker_data:/app/data
-      - worker_tmp:/tmp/mediaman-work
     environment:
       - REDIS_URL=redis://192.168.1.116:6379
       - WORKER_TEMP_DIR=/tmp/mediaman-work
@@ -36,9 +37,3 @@ services:
 
 volumes:
   worker_data:
-  worker_tmp:
-    driver: local
-    driver_opts:
-      type: tmpfs
-      device: tmpfs
-      o: size=200g

@@ -111,7 +111,18 @@ export default function Notifications() {
         <section className="bg-surface-800 border border-border rounded-xl p-5 space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-text-primary font-semibold text-sm flex items-center gap-2">
-              <span className="text-lg">✈️</span>
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="18" height="18" style={{flexShrink:0}}>
+                <defs>
+                  <linearGradient id="tg_grad" x1="256" x2="256" y1="790" y2="278" gradientTransform="translate(0 -278)" gradientUnits="userSpaceOnUse">
+                    <stop offset="0" style={{stopColor:'#1d93d2'}}/>
+                    <stop offset="1" style={{stopColor:'#38b0e3'}}/>
+                  </linearGradient>
+                </defs>
+                <circle cx="256" cy="256" r="256" style={{fill:'url(#tg_grad)'}}/>
+                <path d="m173.3 274.7 30.4 84.1s3.8 7.9 7.9 7.9 64.5-62.9 64.5-62.9l67.3-129.9-169 79.1z" style={{fill:'#c8daea'}}/>
+                <path d="m213.6 296.3-5.8 62s-2.4 19 16.5 0c19-19 37.2-33.6 37.2-33.6" style={{fill:'#a9c6d8'}}/>
+                <path d="m173.8 277.7-62.5-20.4s-7.5-3-5.1-9.9c.5-1.4 1.5-2.6 4.5-4.7C124.6 233.1 367 146 367 146s6.8-2.3 10.9-.8c2 .6 3.6 2.3 4 4.4.4 1.8.6 3.7.5 5.5 0 1.6-.2 3.1-.4 5.4-1.5 23.8-45.7 201.6-45.7 201.6s-2.6 10.4-12.1 10.8c-4.7.2-9.3-1.6-12.6-4.9-18.6-16-82.8-59.2-97-68.6-.6-.4-1.1-1.1-1.2-1.9-.2-1 .9-2.2.9-2.2s111.8-99.4 114.8-109.8c.2-.8-.6-1.2-1.8-.9-7.4 2.7-136.2 84.1-150.4 93-.9.2-2 .3-3.1.1" style={{fill:'#fff'}}/>
+              </svg>
               Telegram
             </h2>
             <a

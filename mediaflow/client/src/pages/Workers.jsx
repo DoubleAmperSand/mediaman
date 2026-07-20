@@ -196,47 +196,57 @@ function UnraidInstructions() {
     <div className="space-y-6">
       <PlatformHeader
         logo={<UnraidLogo />}
-        title="Unraid Community Applications"
-        description="Install directly from the Community Apps store with pre-filled settings. GPU/NVENC is fully supported."
+        title="Unraid"
+        description="Add the worker as a Docker container. GPU/NVENC is fully supported."
       />
 
       <div className="space-y-5">
-        <Step num={1} title="Add the template repository">
-          <p className="text-text-muted text-xs mb-2">In Unraid, go to <strong className="text-text-secondary">Apps → Settings → Template Repositories</strong> and add:</p>
-          <CodeBlock code={TEMPLATE_REPO} />
-          <p className="text-text-muted text-xs mt-2">Click <strong className="text-text-secondary">Save</strong> and wait for the repo to sync.</p>
+        <Step num={1} title="Open Add Container">
+          <p className="text-text-muted text-xs">Go to the <strong className="text-text-secondary">Docker</strong> tab and click <strong className="text-text-secondary">Add Container</strong>.</p>
         </Step>
 
-        <Step num={2} title="Search and install">
-          <p className="text-text-muted text-xs mb-2">In Community Apps, search for <strong className="text-text-secondary">MediaMan Worker</strong> and click Install.</p>
+        <Step num={2} title="Fill in the basic settings">
           <div className="bg-surface-700/50 rounded-lg border border-border p-3 space-y-2">
-            <SettingRow label="WORKER_NAME" value="unraid-worker" note="Any name to identify this machine" />
-            <SettingRow label="HAS_GPU" value="true" note="If this machine has an NVIDIA GPU" />
-            <SettingRow label="MAX_CONCURRENT" value="2" note="Increase for faster machines" />
-            <SettingRow label="SERVER_URL" value="(leave blank)" note="Auto-discovers on the local network" />
+            <SettingRow label="Name" value="mediaman-worker" />
+            <SettingRow label="Repository" value="ghcr.io/doubleampersand/mediaman-worker:cpu" note="Use :latest for GPU" />
+            <SettingRow label="Network Type" value="Host" note="Required for auto-discovery" />
+            <SettingRow label="Extra Parameters" value="--restart=unless-stopped" />
           </div>
         </Step>
 
-        <Step num={3} title="Enable GPU acceleration (optional)">
-          <p className="text-text-muted text-xs mb-2">Click <strong className="text-text-secondary">Edit</strong> on the container and add to <strong className="text-text-secondary">Extra Parameters</strong>:</p>
-          <CodeBlock code="--runtime=nvidia" />
-          <p className="text-text-muted text-xs mt-2">Also set <strong className="text-text-secondary">HAS_GPU = true</strong> in the environment variables.</p>
+        <Step num={3} title="Add a path (volume)">
+          <p className="text-text-muted text-xs mb-2">Click <strong className="text-text-secondary">Add another Path</strong> and fill in:</p>
+          <div className="bg-surface-700/50 rounded-lg border border-border p-3 space-y-2">
+            <SettingRow label="Container Path" value="/workspace" />
+            <SettingRow label="Host Path" value="/mnt/user/appdata/mediaman-worker" />
+            <SettingRow label="Access Mode" value="Read/Write" />
+          </div>
         </Step>
 
-        <Step num={4} title="Apply and verify">
-          <p className="text-text-muted text-xs mb-2">Click <strong className="text-text-secondary">Apply</strong>. The container starts and registers with the MediaMan server within 30 seconds.</p>
-          <p className="text-text-muted text-xs">Open the worker's config UI to verify the connection:</p>
+        <Step num={4} title="Add environment variables">
+          <p className="text-text-muted text-xs mb-2">Click <strong className="text-text-secondary">Add another Variable</strong> for each:</p>
+          <div className="bg-surface-700/50 rounded-lg border border-border p-3 space-y-2">
+            <SettingRow label="WORKER_NAME" value="unraid-worker" note="Any name to identify this machine" />
+            <SettingRow label="HAS_GPU" value="false" note="Set to true if this machine has an NVIDIA GPU" />
+            <SettingRow label="MAX_CONCURRENT" value="2" note="Increase for faster machines" />
+            <SettingRow label="SERVER_URL" value="" note="Leave blank — auto-discovers on the local network" />
+            <SettingRow label="REDIS_URL" value="" note="Leave blank — auto-discovers on the local network" />
+          </div>
+        </Step>
+
+        <Step num={5} title="Enable GPU acceleration (optional)">
+          <p className="text-text-muted text-xs mb-2">Requires the <strong className="text-text-secondary">Nvidia-Driver</strong> plugin from Community Apps. Change the repository to <strong className="text-text-secondary">:latest</strong>, set <strong className="text-text-secondary">HAS_GPU = true</strong>, and set Extra Parameters to:</p>
+          <CodeBlock code="--restart=unless-stopped --runtime=nvidia" />
+          <p className="text-text-muted text-xs mt-2">If you get a "unknown runtime" error, open the Unraid terminal and run:</p>
+          <CodeBlock code={`cat > /etc/docker/daemon.json << 'EOF'\n{\n    "runtimes": {\n        "nvidia": {\n            "path": "/usr/bin/nvidia-container-runtime",\n            "runtimeArgs": []\n        }\n    }\n}\nEOF`} />
+          <p className="text-text-muted text-xs mt-2">Then go to <strong className="text-text-secondary">Settings → Docker</strong>, toggle Docker off and back on, and try again.</p>
+        </Step>
+
+        <Step num={6} title="Apply and verify">
+          <p className="text-text-muted text-xs mb-2">Click <strong className="text-text-secondary">Apply</strong>. The container starts and should appear in the Workers page within 30 seconds.</p>
+          <p className="text-text-muted text-xs">If it doesn't connect automatically, open the worker's config UI and enter the server URL manually:</p>
           <CodeBlock code="http://unraid-ip:4000" />
         </Step>
-      </div>
-
-      <Divider label="Alternative — Manual XML import" />
-
-      <div className="space-y-3">
-        <p className="text-text-muted text-xs">If Community Apps isn't available, go to <strong className="text-text-secondary">Docker → Add Container → Advanced View</strong> and paste the XML template manually.</p>
-        <CodeBlock code={`# Download the template file
-curl -fsSL ${TEMPLATE_REPO}/raw/main/mediaflow/deploy/unraid/mediaman-worker.xml`} />
-        <p className="text-text-muted text-xs">Or find the file at <strong className="text-text-secondary">mediaflow/deploy/unraid/mediaman-worker.xml</strong> in the repo.</p>
       </div>
     </div>
   );

@@ -5,6 +5,7 @@ import StatCard from '../components/StatCard.jsx';
 import { media as mediaApi, jobs as jobsApi, healthDetailed } from '../lib/api.js';
 import { useJobComplete } from '../hooks/useJobEvents.js';
 import { formatBytes, timeAgo } from '../lib/utils.js';
+import socket from '../lib/socket.js';
 
 const CODEC_COLORS = ['#6366f1', '#22d3ee', '#f59e0b', '#34d399', '#f87171', '#a78bfa'];
 const RES_COLORS = { '4K': '#a855f7', '1080p': '#3b82f6', '720p': '#22c55e', 'SD': '#6b7280', 'Unknown': '#374151' };
@@ -27,6 +28,18 @@ export default function Dashboard() {
 
   useEffect(() => { fetchStats(); fetchHealth(); }, []);
   useJobComplete('scan', fetchStats);
+
+  useEffect(() => {
+    const refresh = () => jobsApi.list({ limit: 8 }).then(r => setRecentJobs(r.data)).catch(() => {});
+    socket.on('job:active',    refresh);
+    socket.on('job:completed', refresh);
+    socket.on('job:failed',    refresh);
+    return () => {
+      socket.off('job:active',    refresh);
+      socket.off('job:completed', refresh);
+      socket.off('job:failed',    refresh);
+    };
+  }, []);
 
   const resData = stats?.resolutions?.map(r => ({ name: r.label, value: r.count })) || [];
   const codecData = stats?.codecs?.map(c => ({ name: c.codec?.toUpperCase() || 'Unknown', value: c.count })) || [];
