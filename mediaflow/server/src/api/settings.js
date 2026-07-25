@@ -21,13 +21,22 @@ const ALLOWED_KEYS = [
   'sched_scan_enabled', 'sched_scan_day', 'sched_scan_time',
   'sonarr_enabled', 'sonarr_url', 'sonarr_api_key', 'sonarr_poll_interval',
   'radarr_enabled', 'radarr_url', 'radarr_api_key', 'radarr_poll_interval',
-  'auto_encode_enabled', 'auto_encode_codecs', 'auto_encode_min_height'
+  'auto_encode_enabled', 'auto_encode_codecs', 'auto_encode_min_height',
+  'webhook_secret',
 ];
+
+const SENSITIVE_KEYS = new Set([
+  'plex_token', 'notif_telegram_token', 'sonarr_api_key', 'radarr_api_key', 'webhook_secret',
+]);
 
 router.get('/', (req, res) => {
   const rows = db.prepare('SELECT key, value FROM settings').all();
   const out = {};
-  for (const row of rows) out[row.key] = row.value;
+  for (const row of rows) {
+    out[row.key] = SENSITIVE_KEYS.has(row.key) && row.value
+      ? `${row.value.slice(0, 4)}${'•'.repeat(Math.max(0, row.value.length - 4))}`
+      : row.value;
+  }
   res.json(out);
 });
 

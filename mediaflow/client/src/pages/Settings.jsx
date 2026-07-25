@@ -1,5 +1,5 @@
 import { NavLink, Outlet } from 'react-router-dom';
-import { FolderOpen, Cpu, Gauge, Bell, CalendarClock, Server } from 'lucide-react';
+import { FolderOpen, Cpu, Gauge, Bell, CalendarClock, Server, ShieldCheck } from 'lucide-react';
 import { cn } from '../lib/utils.js';
 
 const NAV = [
@@ -9,6 +9,7 @@ const NAV = [
   { to: '/settings/schedule',    icon: CalendarClock,  label: 'Schedule'    },
   { to: '/settings/services',    icon: Server,         label: 'Services'    },
   { to: '/settings/alerts',      icon: Bell,           label: 'Alerts'      },
+  { to: '/settings/security',    icon: ShieldCheck,    label: 'Security'    },
 ];
 
 export default function Settings() {

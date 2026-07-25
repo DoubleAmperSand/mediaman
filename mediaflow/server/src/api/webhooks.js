@@ -5,9 +5,26 @@ import db from '../db/index.js';
 
 const router = Router();
 
+function getWebhookSecret() {
+  try {
+    return db.prepare("SELECT value FROM settings WHERE key = 'webhook_secret'").get()?.value || null;
+  } catch { return null; }
+}
+
+function verifyWebhookSecret(req, res) {
+  const secret = getWebhookSecret();
+  if (!secret) return true; // no secret configured — open (user's choice)
+  const provided = req.headers['x-webhook-secret'] || req.query.secret;
+  if (provided === secret) return true;
+  res.status(401).json({ error: 'Invalid webhook secret' });
+  return false;
+}
+
 // Sonarr "On Import" webhook
 router.post('/sonarr', async (req, res) => {
-  const { eventType, episodeFile, movieFile, renamedEpisodeFiles } = req.body;
+  if (!verifyWebhookSecret(req, res)) return;
+
+  const { eventType, episodeFile, renamedEpisodeFiles } = req.body;
   if (!['Download', 'EpisodeFileRenamed'].includes(eventType)) {
     return res.json({ ok: true, skipped: true });
   }
@@ -27,6 +44,8 @@ router.post('/sonarr', async (req, res) => {
 
 // Radarr "On Import" webhook
 router.post('/radarr', async (req, res) => {
+  if (!verifyWebhookSecret(req, res)) return;
+
   const { eventType, movieFile } = req.body;
   if (eventType !== 'Download') {
     return res.json({ ok: true, skipped: true });

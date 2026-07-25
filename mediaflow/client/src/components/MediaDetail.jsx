@@ -18,6 +18,7 @@ function langName(code) { return LANG_NAMES[code?.toLowerCase()] || code?.toUppe
 export default function MediaDetail({ media, initialTab = 'overview', onClose, onJobQueued, onMediaUpdated }) {
   const [tab, setTab] = useState(initialTab);
   const [busy, setBusy] = useState({});
+  const [actionError, setActionError] = useState('');
 
   // Audio editing state
   const [trackEdits, setTrackEdits] = useState({});
@@ -51,11 +52,12 @@ export default function MediaDetail({ media, initialTab = 'overview', onClose, o
 
   async function handleRescan() {
     setBusy(b => ({ ...b, rescan: true }));
+    setActionError('');
     try {
       const fresh = await mediaApi.rescan(media.id);
       onMediaUpdated?.(fresh);
     } catch (err) {
-      alert('Rescan failed: ' + (err.response?.data?.error || err.message));
+      setActionError('Rescan failed: ' + (err.response?.data?.error || err.message));
     } finally {
       setBusy(b => ({ ...b, rescan: false }));
     }
@@ -76,11 +78,12 @@ export default function MediaDetail({ media, initialTab = 'overview', onClose, o
 
   async function doJob(key, fn) {
     setBusy(b => ({ ...b, [key]: true }));
+    setActionError('');
     try {
       const res = await fn();
       onJobQueued?.(res.jobId, key);
     } catch (err) {
-      alert('Error: ' + (err.response?.data?.error || err.message));
+      setActionError(err.response?.data?.error || err.message);
     } finally {
       setBusy(b => ({ ...b, [key]: false }));
     }
@@ -202,6 +205,13 @@ export default function MediaDetail({ media, initialTab = 'overview', onClose, o
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto p-5">
+          {actionError && (
+            <div className="flex items-center gap-2 mb-4 px-3 py-2 bg-red-500/10 border border-red-500/20 rounded-lg text-red-400 text-xs">
+              <AlertTriangle size={13} className="flex-shrink-0" />
+              {actionError}
+              <button onClick={() => setActionError('')} className="ml-auto text-red-400/60 hover:text-red-400">✕</button>
+            </div>
+          )}
 
           {/* OVERVIEW TAB */}
           {tab === 'overview' && (

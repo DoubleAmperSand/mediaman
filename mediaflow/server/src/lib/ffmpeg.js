@@ -141,7 +141,8 @@ export async function probeFile(filePath) {
       index: i,
       codec: s.codec_name,
       language: s.tags?.language || 'und',
-      title: s.tags?.title || null
+      title: s.tags?.title || null,
+      forced: !!(s.disposition?.forced)
     })),
     externalSubtitles: externalSubs
   };
@@ -184,11 +185,18 @@ export function encodeFile({ input, output, codec, preset, speed, crf, useCuda, 
     output
   ];
 
+  const STDERR_LIMIT = 10 * 1024 * 1024; // 10 MB cap
+
   return new Promise((resolve, reject) => {
     const proc = spawn(FFMPEG, args);
     if (jobId) activeEncodes.set(jobId, proc.pid);
     let duration = 0;
-    const stderrLines = [];
+    let stderrBuf = '';
+
+    proc.on('error', (err) => {
+      if (jobId) activeEncodes.delete(jobId);
+      reject(err);
+    });
 
     proc.stdout.on('data', (chunk) => {
       const text = chunk.toString();
@@ -211,7 +219,7 @@ export function encodeFile({ input, output, codec, preset, speed, crf, useCuda, 
       if (m) {
         duration = parseInt(m[1]) * 3600 + parseInt(m[2]) * 60 + parseFloat(m[3]);
       }
-      stderrLines.push(text);
+      if (stderrBuf.length < STDERR_LIMIT) stderrBuf += text;
     });
 
     proc.on('close', (code) => {
@@ -219,9 +227,7 @@ export function encodeFile({ input, output, codec, preset, speed, crf, useCuda, 
       if (code === 0) {
         resolve({ output });
       } else {
-        // Extract the most useful line from stderr for the error message
-        const stderr = stderrLines.join('');
-        const errorLine = stderr.split('\n')
+        const errorLine = stderrBuf.split('\n')
           .map(l => l.trim())
           .filter(l => l && !l.startsWith('ffmpeg') && !l.startsWith('Input') && !l.startsWith('Stream') && !l.startsWith('Output'))
           .pop() || `FFmpeg exited with code ${code}`;

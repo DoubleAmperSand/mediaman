@@ -48,6 +48,7 @@ export default function EncodeModal({ files, onClose, onQueued }) {
   const [loadingEst, setLoadingEst] = useState(false);
   const [queuing, setQueuing] = useState(false);
   const [done, setDone] = useState(false);
+  const [error, setError] = useState('');
   const [nvencAvailable, setNvencAvailable] = useState(null); // null = loading
 
   const crf = PRESETS.find(p => p.id === preset)?.crfMap[codec] ?? 23;
@@ -79,6 +80,7 @@ export default function EncodeModal({ files, onClose, onQueued }) {
 
   async function handleQueue() {
     setQueuing(true);
+    setError('');
     try {
       for (const file of files) {
         await jobsApi.encode({ mediaId: file.id, codec, crf, useCuda, container, speed, gpu: useCuda ? gpu : undefined });
@@ -86,7 +88,7 @@ export default function EncodeModal({ files, onClose, onQueued }) {
       setDone(true);
       setTimeout(() => { onQueued?.(); onClose(); }, 1500);
     } catch (err) {
-      alert('Error queuing: ' + (err.response?.data?.error || err.message));
+      setError(err.response?.data?.error || err.message);
       setQueuing(false);
     }
   }
@@ -240,7 +242,13 @@ export default function EncodeModal({ files, onClose, onQueued }) {
           </div>
 
           {/* Footer */}
-          <div className="px-6 pb-5 flex items-center justify-between gap-3 flex-shrink-0">
+          <div className="px-6 pb-5 flex-shrink-0 space-y-3">
+            {error && (
+              <div className="flex items-center gap-2 px-3 py-2 bg-red-500/10 border border-red-500/20 rounded-lg text-red-400 text-xs">
+                <AlertTriangle size={13} className="flex-shrink-0" />{error}
+              </div>
+            )}
+            <div className="flex items-center justify-between gap-3">
             <button onClick={onClose} className="px-4 py-2 text-text-secondary hover:text-text-primary text-sm transition-colors">
               Cancel
             </button>
@@ -261,6 +269,7 @@ export default function EncodeModal({ files, onClose, onQueued }) {
                   : <><Cpu size={15} /> Queue {isBatch ? `${files.length} Encodes` : 'Encode'}</>
               }
             </button>
+            </div>
           </div>
         </div>
       </div>

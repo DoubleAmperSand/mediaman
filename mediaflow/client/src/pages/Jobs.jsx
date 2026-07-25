@@ -1,9 +1,10 @@
 import { useEffect, useState, useRef, useCallback } from 'react';
 import {
   Clock, CheckCircle2, XCircle, Loader2, ListOrdered,
-  Cpu, ScanLine, Volume2, Subtitles, Film, Trash2, RefreshCw, Globe, Wrench, Flame, RotateCcw
+  Cpu, ScanLine, Volume2, Subtitles, Film, Trash2, RefreshCw, Globe, Wrench, Flame, RotateCcw,
+  GitMerge, ChevronDown, ChevronRight
 } from 'lucide-react';
-import { jobs as jobsApi } from '../lib/api.js';
+import { jobs as jobsApi, automation as automationApi } from '../lib/api.js';
 import { formatBytes, timeAgo, cn } from '../lib/utils.js';
 import socket from '../lib/socket.js';
 
@@ -12,6 +13,7 @@ const TYPE_META = {
   encode:             { label: 'Encode',          icon: Cpu,       color: 'bg-indigo-500/20 text-indigo-300'},
   verify:             { label: 'Verify',          icon: ScanLine,  color: 'bg-green-500/20 text-green-300'  },
   'audio-remove':     { label: 'Audio Remove',    icon: Volume2,   color: 'bg-amber-500/20 text-amber-300'  },
+  'audio-sync':       { label: 'Audio Sync',      icon: Volume2,   color: 'bg-teal-500/20 text-teal-300'    },
   'subtitle-extract': { label: 'Extract Sub',     icon: Subtitles, color: 'bg-cyan-500/20 text-cyan-300'    },
   'subtitle-burn':    { label: 'Burn Subtitles',  icon: Flame,     color: 'bg-orange-500/20 text-orange-300'},
   'foreign-scan':     { label: 'Foreign Scan',    icon: Globe,     color: 'bg-purple-500/20 text-purple-300'},
@@ -52,19 +54,26 @@ export default function Jobs() {
   const [total, setTotal] = useState(0);
   const [tab, setTab] = useState('active');
   const [loading, setLoading] = useState(false);
+  const [workflowRuns, setWorkflowRuns] = useState([]);
   const startTimesRef = useRef({});
 
-  const fetchJobs = useCallback((status) => {
+  const fetchJobs = useCallback(() => {
     setLoading(true);
-    const params = status === 'all' ? { limit: 100 } : { status, limit: 100 };
-    jobsApi.list(params)
+    jobsApi.list({ limit: 100 })
       .then(r => { setJobs(r.data); setTotal(r.total); })
       .catch(() => {})
       .finally(() => setLoading(false));
   }, []);
 
+  const fetchWorkflowRuns = useCallback(() => {
+    automationApi.workflowRuns({ limit: 50 })
+      .then(r => setWorkflowRuns(r.data))
+      .catch(() => {});
+  }, []);
+
   useEffect(() => {
     fetchJobs();
+    fetchWorkflowRuns();
 
     function onActive({ jobId }) {
       startTimesRef.current[jobId] = Date.now();
@@ -84,9 +93,12 @@ export default function Jobs() {
     }
     function onCompleted({ jobId }) {
       setJobs(prev => prev.map(j => j.id === jobId ? { ...j, status: 'completed', progress: 100, _eta: null } : j));
+      // Refresh workflow runs so the grouped history updates
+      fetchWorkflowRuns();
     }
     function onFailed({ jobId, error }) {
       setJobs(prev => prev.map(j => j.id === jobId ? { ...j, status: 'failed', error, _eta: null } : j));
+      fetchWorkflowRuns();
     }
 
     socket.on('job:active',    onActive);
@@ -100,14 +112,14 @@ export default function Jobs() {
       socket.off('job:completed', onCompleted);
       socket.off('job:failed',    onFailed);
     };
-  }, [tab, fetchJobs]);
+  }, [tab, fetchJobs, fetchWorkflowRuns]);
 
   async function cancelJob(id) {
     try {
       await jobsApi.cancel(id);
       setJobs(prev => prev.map(j => j.id === id ? { ...j, status: 'failed', error: 'Cancelled by user' } : j));
     } catch (err) {
-      alert(err.response?.data?.error || 'Cannot cancel this job');
+      setJobs(prev => prev.map(j => j.id === id ? { ...j, error: err.response?.data?.error || 'Cancel failed' } : j));
     }
   }
 
@@ -116,18 +128,20 @@ export default function Jobs() {
       await jobsApi.retry(id);
       setJobs(prev => prev.map(j => j.id === id ? { ...j, status: 'pending', error: null, progress: 0 } : j));
     } catch (err) {
-      alert(err.response?.data?.error || 'Cannot retry this job');
+      setJobs(prev => prev.map(j => j.id === id ? { ...j, error: err.response?.data?.error || 'Retry failed' } : j));
     }
   }
 
-  // Split into sections
+  // IDs of jobs that belong to a workflow run (shown grouped in history)
+  const workflowJobIds = new Set(workflowRuns.flatMap(r => (r.jobs || []).map(j => j.id)));
+
   const active   = jobs.filter(j => j.status === 'active');
   const pending  = jobs.filter(j => j.status === 'pending');
-  const done     = jobs.filter(j => j.status === 'completed' || j.status === 'failed');
+  const done     = jobs.filter(j => (j.status === 'completed' || j.status === 'failed') && !workflowJobIds.has(j.id));
 
   const TAB_COUNTS = {
     active:  active.length + pending.length,
-    history: done.length,
+    history: done.length + workflowRuns.length,
     all:     jobs.length
   };
 
@@ -139,7 +153,7 @@ export default function Jobs() {
           <p className="text-text-secondary text-sm mt-0.5">{total.toLocaleString()} total jobs</p>
         </div>
         <button
-          onClick={() => fetchJobs()}
+          onClick={() => { fetchJobs(); fetchWorkflowRuns(); }}
           className="flex items-center gap-2 px-3 py-2 bg-surface-700 hover:bg-surface-600 text-text-secondary hover:text-text-primary rounded-lg text-sm transition-colors"
         >
           <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
@@ -170,7 +184,7 @@ export default function Jobs() {
         ))}
       </div>
 
-      {jobs.length === 0 && !loading ? (
+      {jobs.length === 0 && workflowRuns.length === 0 && !loading ? (
         <div className="bg-surface-800 border border-border rounded-xl p-12 text-center">
           <ListOrdered className="mx-auto mb-3 text-text-muted" size={36} />
           <p className="text-text-muted text-sm">No jobs yet. Encode or scan a file to get started.</p>
@@ -191,9 +205,10 @@ export default function Jobs() {
             </Section>
           )}
 
-          {/* History */}
-          {(tab === 'history' || tab === 'all') && done.length > 0 && (
-            <Section title="History" count={done.length}>
+          {/* History — workflow runs grouped, then standalone jobs */}
+          {(tab === 'history' || tab === 'all') && (workflowRuns.length > 0 || done.length > 0) && (
+            <Section title="History" count={workflowRuns.length + done.length}>
+              {workflowRuns.map(run => <WorkflowRunCard key={run.id} run={run} />)}
               {done.map(job => <JobCard key={job.id} job={job} onCancel={cancelJob} onRetry={retryJob} compact />)}
             </Section>
           )}
@@ -211,6 +226,91 @@ function Section({ title, count, children }) {
         <span className="px-1.5 py-0.5 bg-surface-700 rounded text-text-muted">{count}</span>
       </h2>
       <div className="space-y-2">{children}</div>
+    </div>
+  );
+}
+
+function WorkflowRunCard({ run }) {
+  const [expanded, setExpanded] = useState(false);
+
+  const fileName = run.media_filename || run.media_path?.split('/').pop() || 'Unknown file';
+  const jobs = run.jobs || [];
+
+  const overallFailed    = run.status === 'failed' || jobs.some(j => j.status === 'failed');
+  const overallRunning   = run.status === 'running';
+  const overallCompleted = run.status === 'completed';
+
+  const statusIcon = overallFailed
+    ? <XCircle size={15} className="text-red-400 flex-shrink-0" />
+    : overallRunning
+      ? <Loader2 size={15} className="text-indigo-400 animate-spin flex-shrink-0" />
+      : <CheckCircle2 size={15} className="text-green-400 flex-shrink-0" />;
+
+  const stepSummary = jobs.length
+    ? `${jobs.filter(j => j.status === 'completed').length}/${jobs.length} steps`
+    : run.status;
+
+  return (
+    <div className="bg-surface-800 border border-border rounded-xl overflow-hidden">
+      <button
+        onClick={() => setExpanded(v => !v)}
+        className="w-full flex items-center gap-3 p-3 text-left hover:bg-surface-700/50 transition-colors"
+      >
+        {statusIcon}
+        <GitMerge size={13} className="text-text-muted flex-shrink-0" />
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-text-primary text-sm font-medium truncate">{fileName}</span>
+            <span className="text-text-muted text-xs px-1.5 py-0.5 bg-surface-700 rounded">
+              {run.workflow_name || 'Workflow'}
+            </span>
+            <span className="text-text-muted text-xs">{stepSummary}</span>
+            <span className="text-text-muted text-xs ml-auto whitespace-nowrap">{timeAgo(run.created_at)}</span>
+          </div>
+        </div>
+        {expanded ? <ChevronDown size={14} className="text-text-muted flex-shrink-0" /> : <ChevronRight size={14} className="text-text-muted flex-shrink-0" />}
+      </button>
+
+      {expanded && (
+        <div className="border-t border-border divide-y divide-border/50">
+          {jobs.length === 0 ? (
+            <p className="px-4 py-3 text-text-muted text-xs">No step details available.</p>
+          ) : (
+            jobs.map((job, i) => {
+              const meta = TYPE_META[job.type] || { label: job.type, icon: ListOrdered, color: 'bg-surface-700 text-text-secondary' };
+              const Icon = meta.icon;
+              const stepStatus =
+                job.status === 'completed' ? <CheckCircle2 size={13} className="text-green-400" /> :
+                job.status === 'failed'    ? <XCircle size={13} className="text-red-400" /> :
+                job.status === 'active'    ? <Loader2 size={13} className="text-indigo-400 animate-spin" /> :
+                                             <Clock size={13} className="text-amber-400" />;
+
+              return (
+                <div key={job.id} className="flex items-start gap-3 px-4 py-2.5">
+                  <span className="text-text-muted text-xs w-4 text-center mt-0.5 flex-shrink-0">{i + 1}</span>
+                  {stepStatus}
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className={cn('flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-medium', meta.color)}>
+                        <Icon size={9} />{meta.label}
+                      </span>
+                      <span className="text-text-muted text-xs capitalize">{job.status}</span>
+                    </div>
+                    {job.status === 'failed' && job.error && (
+                      <p className="mt-1 text-red-400 text-xs truncate">{job.error}</p>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+          {overallRunning && (
+            <div className="px-4 py-2 text-text-muted text-xs italic">
+              Workflow in progress…
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

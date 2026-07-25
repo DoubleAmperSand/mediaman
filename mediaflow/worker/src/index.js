@@ -80,13 +80,19 @@ let paused         = false;
 let discoveredServers = [];
 
 // ── Registration & heartbeat ─────────────────────────────────────────────────
+function authHeaders() {
+  const h = { 'Content-Type': 'application/json' };
+  if (cfg.workerSecret) h['Authorization'] = `Bearer ${cfg.workerSecret}`;
+  return h;
+}
+
 async function register() {
   if (!cfg.serverUrl) return;
   try {
     const localIp = getLocalIp();
     const res = await fetch(`${cfg.serverUrl}/api/workers/register`, {
       method:  'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders(),
       body: JSON.stringify({
         id:            WORKER_ID,
         name:          cfg.workerName,
@@ -115,7 +121,7 @@ async function heartbeat() {
   try {
     await fetch(`${cfg.serverUrl}/api/workers/${WORKER_ID}/heartbeat`, {
       method:  'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders(),
       body: JSON.stringify({ current_job: active, status })
     });
     serverOnline = true;
@@ -306,6 +312,10 @@ function buildConfigUi() {
         <label>Max Concurrent Jobs</label>
         <input type="number" id="maxConcurrent" min="1" max="16">
       </div>
+      <div class="field" style="grid-column: span 2">
+        <label>Worker Secret <span style="color:var(--muted);font-weight:400">(from Settings → Security on the server)</span></label>
+        <input type="password" id="workerSecret" placeholder="Leave blank if no secret is configured">
+      </div>
     </div>
     <div class="toggle-row" style="margin-top:14px">
       <div>
@@ -352,11 +362,12 @@ function buildConfigUi() {
           fetch('/api/config').then(r => r.json())
         ]);
         document.getElementById('worker-id').textContent = status.workerId;
-        document.getElementById('serverUrl').value    = config.serverUrl || '';
-        document.getElementById('redisUrl').value     = config.redisUrl || '';
-        document.getElementById('workerName').value   = config.workerName || '';
+        document.getElementById('serverUrl').value     = config.serverUrl || '';
+        document.getElementById('redisUrl').value      = config.redisUrl || '';
+        document.getElementById('workerName').value    = config.workerName || '';
         document.getElementById('maxConcurrent').value = config.maxConcurrent || 2;
-        document.getElementById('hasGpu').checked     = !!config.hasGpu;
+        document.getElementById('hasGpu').checked      = !!config.hasGpu;
+        document.getElementById('workerSecret').placeholder = config.workerSecret ? '••••••••••••••••' : 'Leave blank if no secret is configured';
 
         const dot  = document.getElementById('status-dot');
         const text = document.getElementById('status-text');
@@ -391,12 +402,14 @@ function buildConfigUi() {
     }
 
     async function saveConfig() {
+      const secretVal = document.getElementById('workerSecret').value.trim();
       const body = {
         serverUrl:     document.getElementById('serverUrl').value.trim(),
         redisUrl:      document.getElementById('redisUrl').value.trim(),
         workerName:    document.getElementById('workerName').value.trim(),
         maxConcurrent: parseInt(document.getElementById('maxConcurrent').value) || 2,
-        hasGpu:        document.getElementById('hasGpu').checked
+        hasGpu:        document.getElementById('hasGpu').checked,
+        workerSecret:  secretVal
       };
       try {
         const r = await fetch('/api/config', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
@@ -471,12 +484,13 @@ function startConfigServer(state) {
   });
 
   app.post('/api/config', async (req, res) => {
-    const { serverUrl, redisUrl, workerName, maxConcurrent, hasGpu } = req.body;
+    const { serverUrl, redisUrl, workerName, maxConcurrent, hasGpu, workerSecret } = req.body;
     cfg.serverUrl     = serverUrl     || cfg.serverUrl;
     cfg.redisUrl      = redisUrl      || cfg.redisUrl;
     cfg.workerName    = workerName    || cfg.workerName;
     cfg.maxConcurrent = maxConcurrent || cfg.maxConcurrent;
     cfg.hasGpu        = !!hasGpu;
+    if (typeof workerSecret === 'string') cfg.workerSecret = workerSecret;
     saveConfig(cfg);
     res.json({ ok: true });
     // Reconnect async

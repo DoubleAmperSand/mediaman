@@ -46,6 +46,44 @@ router.delete('/workflows/:id', (req, res) => {
   res.json({ ok: true });
 });
 
+// ── Workflow run history ──────────────────────────────────────────────────────
+
+router.get('/workflow-runs', (req, res) => {
+  const { page = 1, limit = 30 } = req.query;
+  const offset = (parseInt(page) - 1) * parseInt(limit);
+
+  const total = db.prepare('SELECT COUNT(*) as n FROM workflow_runs').get().n;
+  const runs  = db.prepare(`
+    SELECT wr.*, w.name as workflow_name, mf.filename as media_filename, mf.path as media_path
+    FROM workflow_runs wr
+    LEFT JOIN workflows w ON wr.workflow_id = w.id
+    LEFT JOIN media_files mf ON wr.media_id = mf.id
+    ORDER BY wr.created_at DESC
+    LIMIT ? OFFSET ?
+  `).all(parseInt(limit), offset);
+
+  const runIds = runs.map(r => r.id);
+  let jobsByRun = {};
+  if (runIds.length) {
+    const placeholders = runIds.map(() => '?').join(',');
+    const jobRows = db.prepare(
+      `SELECT id, type, status, error, created_at, data, workflow_run_id FROM jobs WHERE workflow_run_id IN (${placeholders}) ORDER BY created_at ASC`
+    ).all(...runIds);
+    for (const j of jobRows) {
+      if (!jobsByRun[j.workflow_run_id]) jobsByRun[j.workflow_run_id] = [];
+      jobsByRun[j.workflow_run_id].push({ ...j, data: JSON.parse(j.data || '{}') });
+    }
+  }
+
+  res.json({
+    total,
+    data: runs.map(r => ({
+      ...r,
+      jobs: jobsByRun[r.id] || [],
+    })),
+  });
+});
+
 // ── Manual run ────────────────────────────────────────────────────────────────
 
 router.post('/workflows/:id/run', async (req, res) => {
@@ -56,7 +94,7 @@ router.post('/workflows/:id/run', async (req, res) => {
   if (!wf) return res.status(404).json({ error: 'Workflow not found' });
 
   const flow = JSON.parse(wf.flow_json);
-  const queued = await executeWorkflow(flow, mediaId);
+  const queued = await executeWorkflow(flow, mediaId, wf.id);
   res.json({ ok: true, jobsQueued: queued });
 });
 

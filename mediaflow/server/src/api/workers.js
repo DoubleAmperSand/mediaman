@@ -1,9 +1,10 @@
 import { Router } from 'express';
 import db from '../db/index.js';
+import { requireAuth, requireWorkerSecret } from '../lib/auth.js';
 
 const router = Router();
 
-router.get('/', (req, res) => {
+router.get('/', requireAuth, (req, res) => {
   const workers = db.prepare('SELECT * FROM workers ORDER BY created_at DESC').all();
   const now = Date.now();
   const result = workers.map(w => ({
@@ -13,7 +14,7 @@ router.get('/', (req, res) => {
   res.json(result);
 });
 
-router.post('/register', (req, res) => {
+router.post('/register', requireWorkerSecret, (req, res) => {
   const { id, name, host, has_gpu = 0, max_concurrent = 2, control_url } = req.body;
   if (!id) return res.status(400).json({ error: 'id required' });
 
@@ -37,7 +38,7 @@ router.post('/register', (req, res) => {
   res.json({ ok: true, id });
 });
 
-router.put('/:id/heartbeat', (req, res) => {
+router.put('/:id/heartbeat', requireWorkerSecret, (req, res) => {
   const { current_job, status = 'online' } = req.body;
   db.prepare(`
     UPDATE workers
@@ -48,7 +49,7 @@ router.put('/:id/heartbeat', (req, res) => {
 });
 
 // POST /api/workers/:id/command — proxy a control command to the worker's control server
-router.post('/:id/command', async (req, res) => {
+router.post('/:id/command', requireAuth, async (req, res) => {
   const { command, value } = req.body;
   if (!command) return res.status(400).json({ error: 'command required' });
 
@@ -82,7 +83,7 @@ router.post('/:id/command', async (req, res) => {
   }
 });
 
-router.delete('/:id', (req, res) => {
+router.delete('/:id', requireAuth, (req, res) => {
   db.prepare('DELETE FROM workers WHERE id = ?').run(req.params.id);
   res.json({ ok: true });
 });

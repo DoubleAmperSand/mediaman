@@ -2,6 +2,24 @@ import axios from 'axios';
 
 const api = axios.create({ baseURL: '/api' });
 
+api.interceptors.request.use(config => {
+  const token = localStorage.getItem('mm_token');
+  if (token) config.headers.Authorization = `Bearer ${token}`;
+  return config;
+});
+
+api.interceptors.response.use(
+  r => r,
+  err => {
+    // Skip redirect for /auth/me — AuthContext handles that failure itself
+    if (err.response?.status === 401 && !err.config.url.includes('/auth/me')) {
+      localStorage.removeItem('mm_token');
+      if (window.location.pathname !== '/login') window.location.href = '/login';
+    }
+    return Promise.reject(err);
+  }
+);
+
 export const libraries = {
   list: () => api.get('/libraries').then(r => r.data),
   add: (data) => api.post('/libraries', data).then(r => r.data),
@@ -84,6 +102,17 @@ export const browse = {
   dirs: (path) => api.get('/browse', { params: { path } }).then(r => r.data)
 };
 
+export const auth = {
+  login:                 (username, password)           => api.post('/auth/login', { username, password }).then(r => r.data),
+  me:                    ()                             => api.get('/auth/me').then(r => r.data),
+  config:                ()                             => api.get('/auth/config').then(r => r.data),
+  setConfig:             (data)                         => api.put('/auth/config', data).then(r => r.data),
+  changePassword:        (currentPassword, newPassword) => api.post('/auth/change-password', { currentPassword, newPassword }).then(r => r.data),
+  workerSecret:          ()                             => api.get('/auth/worker-secret').then(r => r.data),
+  regenerateWorkerSecret:()                             => api.post('/auth/worker-secret/regenerate').then(r => r.data),
+  deleteWorkerSecret:    ()                             => api.delete('/auth/worker-secret').then(r => r.data),
+};
+
 export const health = () => api.get('/health').then(r => r.data);
 export const healthDetailed = () => api.get('/health/detailed').then(r => r.data);
 
@@ -94,6 +123,7 @@ export const automation = {
   remove:          (id)              => api.delete(`/automation/workflows/${id}`).then(r => r.data),
   run:             (id, mediaId)     => api.post(`/automation/workflows/${id}/run`, { mediaId }).then(r => r.data),
   registerWebhook: (data)            => api.post('/automation/register-webhook', data).then(r => r.data),
+  workflowRuns:    (params)          => api.get('/automation/workflow-runs', { params }).then(r => r.data),
 };
 
 export default api;

@@ -1,5 +1,8 @@
 import { io } from 'socket.io-client';
 
-// Single shared connection for the entire app
-const socket = io({ path: '/socket.io' });
+const socket = io({
+  path: '/socket.io',
+  auth: (cb) => cb({ token: localStorage.getItem('mm_token') }),
+});
+
 export default socket;

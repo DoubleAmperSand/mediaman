@@ -707,7 +707,7 @@ function WorkerCard({ worker, onCommand, onRemove }) {
             </button>
           )
         )}
-        {worker.control_url && (
+        {worker.control_url && /^https?:\/\//i.test(worker.control_url) && (
           <a href={worker.control_url} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 px-2.5 py-1.5 bg-surface-700 hover:bg-surface-600 text-text-secondary rounded-lg text-xs font-medium transition-colors">
             <ExternalLink size={11} /> Config UI
           </a>

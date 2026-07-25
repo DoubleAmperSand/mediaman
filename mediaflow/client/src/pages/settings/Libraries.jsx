@@ -13,6 +13,8 @@ export default function Libraries() {
   const [form, setForm] = useState({ name: '', path: '', category: 'unknown' });
   const [error, setError] = useState('');
   const [scanning, setScanning] = useState({});
+  const [scanQueued, setScanQueued] = useState({});
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
 
   const [browseOpen, setBrowseOpen] = useState(false);
   const [browsePath, setBrowsePath] = useState('/');
@@ -65,16 +67,18 @@ export default function Libraries() {
   }
 
   async function removeLibrary(id) {
-    if (!confirm('Remove this library? Media file records will also be deleted.')) return;
     await librariesApi.remove(id);
+    setConfirmDeleteId(null);
     refresh();
   }
 
   async function scanLibrary(lib) {
     setScanning(s => ({ ...s, [lib.id]: true }));
+    setScanQueued(s => ({ ...s, [lib.id]: false }));
     try {
-      const { jobId } = await librariesApi.scan(lib.id);
-      alert(`Scan started! Job ID: ${jobId}\nTrack progress in the Jobs tab.`);
+      await librariesApi.scan(lib.id);
+      setScanQueued(s => ({ ...s, [lib.id]: true }));
+      setTimeout(() => setScanQueued(s => ({ ...s, [lib.id]: false })), 3000);
     } finally {
       setScanning(s => ({ ...s, [lib.id]: false }));
       refresh();
@@ -165,19 +169,39 @@ export default function Libraries() {
                     </p>
                   </div>
                   <div className="flex items-center gap-1 flex-shrink-0">
-                    <button
-                      onClick={() => scanLibrary(lib)} disabled={scanning[lib.id]}
-                      className="flex items-center gap-1.5 px-2.5 py-1.5 bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-400 rounded text-xs font-medium transition-colors disabled:opacity-50"
-                    >
-                      <Play size={12} className={scanning[lib.id] ? 'animate-spin' : ''} />
-                      {scanning[lib.id] ? 'Queuing…' : 'Scan'}
-                    </button>
-                    <button
-                      onClick={() => removeLibrary(lib.id)}
-                      className="p-1.5 hover:bg-red-500/20 text-text-muted hover:text-red-400 rounded transition-colors"
-                    >
-                      <Trash2 size={14} />
-                    </button>
+                    {confirmDeleteId === lib.id ? (
+                      <>
+                        <span className="text-text-muted text-xs mr-1">Delete?</span>
+                        <button
+                          onClick={() => removeLibrary(lib.id)}
+                          className="px-2.5 py-1.5 bg-red-600/20 hover:bg-red-600/30 text-red-400 rounded text-xs font-medium transition-colors"
+                        >
+                          Delete
+                        </button>
+                        <button
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="px-2.5 py-1.5 bg-surface-700 hover:bg-surface-600 text-text-secondary rounded text-xs font-medium transition-colors"
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          onClick={() => scanLibrary(lib)} disabled={scanning[lib.id]}
+                          className="flex items-center gap-1.5 px-2.5 py-1.5 bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-400 rounded text-xs font-medium transition-colors disabled:opacity-50"
+                        >
+                          <Play size={12} className={scanning[lib.id] ? 'animate-spin' : ''} />
+                          {scanning[lib.id] ? 'Queuing…' : scanQueued[lib.id] ? 'Queued!' : 'Scan'}
+                        </button>
+                        <button
+                          onClick={() => setConfirmDeleteId(lib.id)}
+                          className="p-1.5 hover:bg-red-500/20 text-text-muted hover:text-red-400 rounded transition-colors"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               );

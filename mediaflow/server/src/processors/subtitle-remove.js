@@ -8,14 +8,17 @@ const FFMPEG = existsSync('/workspace/bin/ffmpeg') ? '/workspace/bin/ffmpeg' : '
 
 export default async function subtitleRemoveProcessor(job) {
   const { mediaId, filePath, trackIndex } = job.data;
-  await job.updateProgress(5);
+
+  if (!existsSync(filePath)) throw new Error(`Source file not found: ${filePath}`);
 
   const ext     = extname(filePath);
   const dir     = dirname(filePath);
   const name    = basename(filePath, ext);
   const tmpPath = join(dir, `${name}.sub-remove-tmp${ext}`);
 
-  // -map 0 copies all streams, -map -0:s:<N> removes the target subtitle track
+  await unlink(tmpPath).catch(() => {});
+  await job.updateProgress(5);
+
   const args = [
     '-i', filePath,
     '-map', '0',
@@ -25,19 +28,23 @@ export default async function subtitleRemoveProcessor(job) {
     tmpPath
   ];
 
-  await new Promise((resolve, reject) => {
-    const proc = spawn(FFMPEG, args);
-    proc.on('close', code => code === 0 ? resolve() : reject(new Error(`FFmpeg exited ${code}`)));
-    proc.stderr.on('data', () => {});
-  });
+  try {
+    await new Promise((resolve, reject) => {
+      const proc = spawn(FFMPEG, args);
+      proc.on('error', reject);
+      proc.on('close', code => code === 0 ? resolve() : reject(new Error(`FFmpeg exited ${code}`)));
+      proc.stderr.on('data', () => {});
+    });
 
-  await job.updateProgress(85);
+    await job.updateProgress(85);
+    // Atomic swap — rename replaces target in one syscall; original is never deleted first
+    await rename(tmpPath, filePath);
 
-  await unlink(filePath);
-  await rename(tmpPath, filePath);
-
-  db.prepare('UPDATE media_files SET scanned_at = NULL WHERE id = ?').run(mediaId);
-
-  await job.updateProgress(100);
-  return { removed: trackIndex, filePath };
+    db.prepare('UPDATE media_files SET scanned_at = NULL WHERE id = ?').run(mediaId);
+    await job.updateProgress(100);
+    return { removed: trackIndex, filePath };
+  } catch (err) {
+    await unlink(tmpPath).catch(() => {});
+    throw err;
+  }
 }

@@ -183,6 +183,21 @@ try {
     CREATE INDEX IF NOT EXISTS idx_workflow_runs_job ON workflow_runs(current_job_id);
   `);
 
+  // Additive migrations — silently ignore if columns already exist
+  try { db.exec("ALTER TABLE jobs ADD COLUMN workflow_run_id TEXT"); } catch {}
+  try { db.exec("ALTER TABLE workflow_runs ADD COLUMN workflow_id TEXT"); } catch {}
+  try { db.exec("CREATE INDEX IF NOT EXISTS idx_jobs_workflow_run ON jobs(workflow_run_id)"); } catch {}
+  try { db.exec("ALTER TABLE users ADD COLUMN must_change_password INTEGER DEFAULT 0"); } catch {}
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      username TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
 } catch (e) {
   if (e.code === 'MODULE_NOT_FOUND' || e.message?.includes('better-sqlite3')) {
     console.warn('[db] better-sqlite3 not available — stub mode (worker node)');

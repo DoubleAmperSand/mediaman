@@ -2,9 +2,10 @@ import { useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, Film, BarChart3, Volume2, ListVideo, Server, Settings,
-  ShieldCheck, Tag, Globe, Wrench, ChevronDown, Workflow
+  ShieldCheck, Tag, Globe, Wrench, ChevronDown, Workflow, LogOut
 } from 'lucide-react';
 import { cn } from '../lib/utils.js';
+import { useAuth } from '../contexts/AuthContext.jsx';
 
 const mainNav = [
   { to: '/',           icon: LayoutDashboard, label: 'Dashboard'  },
@@ -48,6 +49,7 @@ function NavItem({ to, icon: Icon, label, end }) {
 
 export default function Sidebar() {
   const location = useLocation();
+  const { logout } = useAuth();
   const toolsActive = TOOL_PATHS.some(p => location.pathname.startsWith(p));
   const [toolsOpen, setToolsOpen] = useState(toolsActive);
 
@@ -97,25 +99,34 @@ export default function Sidebar() {
         </div>
       </nav>
 
-      {/* Bottom bar — version + settings */}
-      <div className="px-3 py-3 border-t border-border flex items-center justify-between">
-        <p className="text-text-muted text-xs pl-2">v1.0.0</p>
-        <NavLink
-          to="/settings"
-          className={({ isActive }) => cn(
-            'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs transition-colors',
-            isActive
-              ? 'bg-indigo-600/20 text-indigo-300'
-              : 'text-text-muted hover:text-text-primary hover:bg-surface-800'
-          )}
+      {/* Bottom bar — version + settings + logout */}
+      <div className="px-3 py-3 border-t border-border space-y-1">
+        <div className="flex items-center justify-between">
+          <p className="text-text-muted text-xs pl-2">v1.0.0</p>
+          <NavLink
+            to="/settings"
+            className={({ isActive }) => cn(
+              'flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs transition-colors',
+              isActive
+                ? 'bg-indigo-600/20 text-indigo-300'
+                : 'text-text-muted hover:text-text-primary hover:bg-surface-800'
+            )}
+          >
+            {({ isActive }) => (
+              <>
+                <Settings size={14} className={isActive ? 'text-indigo-400' : ''} />
+                Settings
+              </>
+            )}
+          </NavLink>
+        </div>
+        <button
+          onClick={logout}
+          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-text-muted hover:text-red-400 hover:bg-red-500/10 transition-colors"
         >
-          {({ isActive }) => (
-            <>
-              <Settings size={14} className={isActive ? 'text-indigo-400' : ''} />
-              Settings
-            </>
-          )}
-        </NavLink>
+          <LogOut size={14} />
+          Sign out
+        </button>
       </div>
     </aside>
   );

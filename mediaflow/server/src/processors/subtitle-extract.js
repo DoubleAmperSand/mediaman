@@ -23,6 +23,7 @@ export default async function subtitleExtractProcessor(job) {
   await new Promise((resolve, reject) => {
     const proc = spawn(FFMPEG, args);
     proc.on('close', code => code === 0 ? resolve() : reject(new Error(`FFmpeg exited ${code}`)));
+    proc.on('error', reject);
     proc.stderr.on('data', () => {});
   });
 

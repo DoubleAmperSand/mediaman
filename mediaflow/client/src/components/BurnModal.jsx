@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { X, Cpu, Flame, CheckCircle2, Clock, FileText } from 'lucide-react';
+import { X, Cpu, Flame, CheckCircle2, Clock, FileText, AlertTriangle } from 'lucide-react';
 import { jobs as jobsApi } from '../lib/api.js';
 import { formatBytes, cn } from '../lib/utils.js';
 
@@ -14,15 +14,17 @@ export default function BurnModal({ file, onClose, onQueued }) {
   const [replaceOriginal, setReplaceOriginal] = useState(false);
   const [queuing, setQueuing]               = useState(false);
   const [done, setDone]                     = useState(false);
+  const [error, setError]                   = useState('');
 
   async function handleQueue() {
     setQueuing(true);
+    setError('');
     try {
       await jobsApi.subtitleBurn({ mediaId: file.id, codec, crf: 23, useCuda, replaceOriginal });
       setDone(true);
       setTimeout(() => { onQueued?.(); onClose(); }, 1500);
     } catch (err) {
-      alert('Error: ' + (err.response?.data?.error || err.message));
+      setError(err.response?.data?.error || err.message);
       setQueuing(false);
     }
   }
@@ -114,7 +116,13 @@ export default function BurnModal({ file, onClose, onQueued }) {
           </div>
 
           {/* Footer */}
-          <div className="px-6 pb-5 flex items-center justify-between gap-3">
+          <div className="px-6 pb-5 space-y-3">
+            {error && (
+              <div className="flex items-center gap-2 px-3 py-2 bg-red-500/10 border border-red-500/20 rounded-lg text-red-400 text-xs">
+                <AlertTriangle size={13} className="flex-shrink-0" />{error}
+              </div>
+            )}
+          <div className="flex items-center justify-between gap-3">
             <button onClick={onClose} className="px-4 py-2 text-text-secondary hover:text-text-primary text-sm transition-colors">
               Cancel
             </button>
@@ -133,6 +141,7 @@ export default function BurnModal({ file, onClose, onQueued }) {
                   : <><Flame size={15} /> Generate &amp; Burn Subtitles</>
               }
             </button>
+            </div>
           </div>
         </div>
       </div>

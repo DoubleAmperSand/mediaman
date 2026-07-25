@@ -67,8 +67,12 @@ export default async function subtitleBurnProcessor(job) {
     ? ['-c:v', codecMap[codec], '-preset', 'p4',     '-cq',  String(crf)]
     : ['-c:v', codecMap[codec], '-preset', 'medium', '-crf', String(crf)];
 
-  // Escape SRT path for libass subtitles filter
-  const escapedSrt = srtPath.replace(/\\/g, '/').replace(/'/g, "\\'");
+  // Escape path for FFmpeg's subtitles filter (libass):
+  // backslash first, then colon (option separator), then single-quote (value delimiter)
+  const escapedSrt = srtPath
+    .replace(/\\/g, '\\\\')
+    .replace(/:/g, '\\:')
+    .replace(/'/g, "\\'");
 
   await new Promise((resolve, reject) => {
     const args = [
@@ -104,6 +108,7 @@ export default async function subtitleBurnProcessor(job) {
       if (code === 0) resolve();
       else reject(new Error(`FFmpeg subtitle-burn exited with code ${code}`));
     });
+    proc.on('error', reject);
   });
 
   if (replaceOriginal && existsSync(outPath)) {

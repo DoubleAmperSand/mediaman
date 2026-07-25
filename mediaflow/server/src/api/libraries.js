@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { existsSync, readdirSync, statSync } from 'fs';
-import { join, extname } from 'path';
+import { join, extname, resolve } from 'path';
 import db from '../db/index.js';
 import { scanQueue } from '../jobs/queues.js';
 import { v4 as uuidv4 } from 'uuid';
@@ -20,9 +20,16 @@ router.get('/', (req, res) => {
   res.json(libraries);
 });
 
+const BLOCKED_ROOTS = ['/etc', '/proc', '/sys', '/dev', '/run', '/boot',
+  '/usr', '/bin', '/sbin', '/lib', '/lib64', '/snap', '/tmp'];
+
 router.post('/', (req, res) => {
-  const { name, path, category = 'unknown' } = req.body;
-  if (!name || !path) return res.status(400).json({ error: 'name and path are required' });
+  const { name, path: rawPath, category = 'unknown' } = req.body;
+  if (!name || !rawPath) return res.status(400).json({ error: 'name and path are required' });
+  const path = resolve(rawPath); // normalise away ../ traversals
+  if (BLOCKED_ROOTS.some(r => path === r || path.startsWith(r + '/'))) {
+    return res.status(400).json({ error: 'Path is in a restricted system directory' });
+  }
   if (!existsSync(path)) return res.status(400).json({ error: 'Path does not exist on server' });
 
   try {

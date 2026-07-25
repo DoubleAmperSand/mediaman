@@ -9,7 +9,7 @@ import {
   Plus, Save, Trash2, Zap, Settings2, X,
   Radio, Clapperboard, Wand2, Volume2, Globe, ShieldCheck,
   GitBranch, ChevronDown, ToggleLeft, ToggleRight, Copy, Play,
-  Tag, Loader2,
+  Tag, Loader2, AlertTriangle,
 } from 'lucide-react';
 
 const SonarrIcon = SonarrBrand;
@@ -649,7 +649,7 @@ const PRESETS = [
         { id: '5', type: 'flowNode', position: { x: 580, y: 240 }, data: { type: 'action', actionType: 'remove-tracks', label: 'Remove Tracks', config: { keepLanguages: ['eng'], removeCommentary: true, removeDescriptive: true, keepSubtitleLangs: ['eng'], keepForcedSubsOnly: false, removeAllSubs: false } } },
         { id: '6', type: 'flowNode', position: { x: 840, y: 160 }, data: { type: 'action', actionType: 'encode', label: 'Encode', config: { codec: 'h265', crf: 22, preset: 'medium', useCuda: true, copyAudio: true, outputMode: 'replace' } } },
         { id: '7', type: 'flowNode', position: { x: 1100, y: 60  }, data: { type: 'action', actionType: 'verify', label: 'Verify File', config: { timeoutSec: 120, strictMode: false } } },
-        { id: '8', type: 'flowNode', position: { x: 1100, y: 240 }, data: { type: 'action', actionType: 'plex-refresh', label: 'Refresh Plex', config: { plexUrl: 'http://192.168.1.116:32400', plexToken: '', sectionId: '1', refreshMode: 'partial' } } },
+        { id: '8', type: 'flowNode', position: { x: 1100, y: 240 }, data: { type: 'action', actionType: 'plex-refresh', label: 'Refresh Plex', config: { plexUrl: '', plexToken: '', sectionId: '', refreshMode: 'partial' } } },
       ],
       edges: [
         { id: 'e1-3', source: '1', sourceHandle: 'out', target: '3', animated: true },
@@ -716,6 +716,7 @@ function AutomationInner() {
   const [runMediaId, setRunMediaId]       = useState('');
   const [running, setRunning]             = useState(false);
   const [runResult, setRunResult]         = useState(null);
+  const [autoError, setAutoError]         = useState('');
 
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState([]);
@@ -741,35 +742,53 @@ function AutomationInner() {
   }
 
   async function newWorkflow() {
-    const wf = await autoApi.create({ name: 'New Workflow', flow_json: { nodes: [], edges: [] } });
-    setWorkflows(prev => [wf, ...prev]);
-    loadWorkflow(wf);
+    try {
+      const wf = await autoApi.create({ name: 'New Workflow', flow_json: { nodes: [], edges: [] } });
+      setWorkflows(prev => [wf, ...prev]);
+      loadWorkflow(wf);
+    } catch (err) {
+      setAutoError(err.response?.data?.error || 'Failed to create workflow');
+    }
   }
 
   async function loadPreset(preset) {
-    const wf = await autoApi.create({ name: preset.name, flow_json: preset.flow });
-    setWorkflows(prev => [wf, ...prev]);
-    loadWorkflow(wf);
-    setShowPresets(false);
+    try {
+      const wf = await autoApi.create({ name: preset.name, flow_json: preset.flow });
+      setWorkflows(prev => [wf, ...prev]);
+      loadWorkflow(wf);
+      setShowPresets(false);
+    } catch (err) {
+      setAutoError(err.response?.data?.error || 'Failed to load preset');
+    }
   }
 
   async function save() {
-    if (!activeId) return;
+    if (!activeId || saving) return;
     setSaving(true);
-    await autoApi.update(activeId, { name: activeName, enabled: activeEnabled, flow_json: { nodes, edges } });
-    setSaving(false); setSaved(true);
-    setTimeout(() => setSaved(false), 2000);
-    setWorkflows(prev => prev.map(w => w.id === activeId
-      ? { ...w, name: activeName, enabled: activeEnabled, flow_json: { nodes, edges } } : w));
+    try {
+      await autoApi.update(activeId, { name: activeName, enabled: activeEnabled, flow_json: { nodes, edges } });
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2000);
+      setWorkflows(prev => prev.map(w => w.id === activeId
+        ? { ...w, name: activeName, enabled: activeEnabled, flow_json: { nodes, edges } } : w));
+    } catch (err) {
+      setAutoError(err.response?.data?.error || 'Failed to save workflow');
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function deleteWorkflow() {
     if (!activeId) return;
-    await autoApi.remove(activeId);
-    const rest = workflows.filter(w => w.id !== activeId);
-    setWorkflows(rest);
-    if (rest.length > 0) loadWorkflow(rest[0]);
-    else { setActiveId(null); setNodes([]); setEdges([]); setActiveName(''); }
+    try {
+      await autoApi.remove(activeId);
+      const rest = workflows.filter(w => w.id !== activeId);
+      setWorkflows(rest);
+      if (rest.length > 0) loadWorkflow(rest[0]);
+      else { setActiveId(null); setNodes([]); setEdges([]); setActiveName(''); }
+    } catch (err) {
+      setAutoError(err.response?.data?.error || 'Failed to delete workflow');
+    }
   }
 
   const onConnect = useCallback(params =>
@@ -942,6 +961,14 @@ function AutomationInner() {
           )}
         </div>
       </div>
+
+      {autoError && (
+        <div className="flex items-center gap-2 px-4 py-2 bg-red-500/10 border-b border-red-500/20 text-red-400 text-xs flex-shrink-0">
+          <AlertTriangle size={13} className="flex-shrink-0" />
+          {autoError}
+          <button onClick={() => setAutoError('')} className="ml-auto text-red-400/60 hover:text-red-400">✕</button>
+        </div>
+      )}
 
       {/* Body */}
       <div className="flex flex-1 overflow-hidden">

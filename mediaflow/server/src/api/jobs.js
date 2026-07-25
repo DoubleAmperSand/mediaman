@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import { existsSync } from 'fs';
+import { extname, dirname } from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import db from '../db/index.js';
 import { encodeQueue, verifyQueue, scanQueue, audioRemoveQueue, subtitleExtQueue, foreignScanQueue, subtitleBurnQueue, subtitleRemoveQueue, trackRemoveQueue, audioSyncQueue, getQueueStats } from '../jobs/queues.js';
@@ -157,12 +159,14 @@ router.post('/scan', async (req, res) => {
 router.post('/audio-remove', async (req, res) => {
   const { mediaId, trackIndex } = req.body;
   if (mediaId == null || trackIndex == null) return res.status(400).json({ error: 'mediaId and trackIndex required' });
+  const idx = parseInt(trackIndex, 10);
+  if (!Number.isInteger(idx) || idx < 0) return res.status(400).json({ error: 'trackIndex must be a non-negative integer' });
 
   const media = db.prepare('SELECT * FROM media_files WHERE id = ?').get(mediaId);
   if (!media) return res.status(404).json({ error: 'Media not found' });
 
   const jobId = uuidv4();
-  const data = { mediaId, filePath: media.path, trackIndex };
+  const data = { mediaId, filePath: media.path, trackIndex: idx };
 
   await audioRemoveQueue.add('audio-remove', data, { jobId });
   db.prepare('INSERT OR REPLACE INTO jobs (id, type, status, data) VALUES (?, ?, ?, ?)').run(jobId, 'audio-remove', 'pending', JSON.stringify(data));
@@ -173,12 +177,14 @@ router.post('/audio-remove', async (req, res) => {
 router.post('/subtitle-extract', async (req, res) => {
   const { mediaId, trackIndex, language } = req.body;
   if (mediaId == null || trackIndex == null) return res.status(400).json({ error: 'mediaId and trackIndex required' });
+  const idx = parseInt(trackIndex, 10);
+  if (!Number.isInteger(idx) || idx < 0) return res.status(400).json({ error: 'trackIndex must be a non-negative integer' });
 
   const media = db.prepare('SELECT * FROM media_files WHERE id = ?').get(mediaId);
   if (!media) return res.status(404).json({ error: 'Media not found' });
 
   const jobId = uuidv4();
-  const data = { mediaId, filePath: media.path, trackIndex, language };
+  const data = { mediaId, filePath: media.path, trackIndex: idx, language };
 
   await subtitleExtQueue.add('subtitle-extract', data, { jobId });
   db.prepare('INSERT OR REPLACE INTO jobs (id, type, status, data) VALUES (?, ?, ?, ?)').run(jobId, 'subtitle-extract', 'pending', JSON.stringify(data));
@@ -210,6 +216,24 @@ router.post('/subtitle-burn', async (req, res) => {
   const media = db.prepare('SELECT * FROM media_files WHERE id = ?').get(mediaId);
   if (!media) return res.status(404).json({ error: 'Media not found' });
 
+  if (existingSrtPath != null) {
+    const ALLOWED_EXTS = new Set(['.srt', '.ass', '.ssa', '.vtt']);
+    const ext = extname(existingSrtPath).toLowerCase();
+    if (!ALLOWED_EXTS.has(ext)) {
+      return res.status(400).json({ error: 'existingSrtPath must be a subtitle file (.srt, .ass, .ssa, .vtt)' });
+    }
+    if (!existsSync(existingSrtPath)) {
+      return res.status(400).json({ error: 'existingSrtPath does not exist' });
+    }
+    const libs = db.prepare('SELECT path FROM libraries').all();
+    const mediaDir = dirname(media.path);
+    const withinLib = libs.some(lib => existingSrtPath.startsWith(lib.path + '/') || existingSrtPath === lib.path);
+    const withinMediaDir = dirname(existingSrtPath) === mediaDir;
+    if (!withinLib && !withinMediaDir) {
+      return res.status(400).json({ error: 'existingSrtPath must be within a configured library' });
+    }
+  }
+
   const jobId = uuidv4();
   const data  = { mediaId, filePath: media.path, codec, crf, useCuda, replaceOriginal, existingSrtPath };
 
@@ -223,12 +247,14 @@ router.post('/subtitle-burn', async (req, res) => {
 router.post('/subtitle-remove', async (req, res) => {
   const { mediaId, trackIndex } = req.body;
   if (mediaId == null || trackIndex == null) return res.status(400).json({ error: 'mediaId and trackIndex required' });
+  const idx = parseInt(trackIndex, 10);
+  if (!Number.isInteger(idx) || idx < 0) return res.status(400).json({ error: 'trackIndex must be a non-negative integer' });
 
   const media = db.prepare('SELECT * FROM media_files WHERE id = ?').get(mediaId);
   if (!media) return res.status(404).json({ error: 'Media not found' });
 
   const jobId = uuidv4();
-  const data  = { mediaId, filePath: media.path, trackIndex };
+  const data  = { mediaId, filePath: media.path, trackIndex: idx };
 
   await subtitleRemoveQueue.add('subtitle-remove', data, { jobId });
   db.prepare('INSERT OR REPLACE INTO jobs (id, type, status, data) VALUES (?, ?, ?, ?)').run(jobId, 'subtitle-remove', 'pending', JSON.stringify(data));

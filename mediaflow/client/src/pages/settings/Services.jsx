@@ -18,7 +18,7 @@ const DEFS = {
     icon: PlexIcon,
     color: 'text-[#EBAF00]',
     desc: 'Notified after each encode or audio patch — triggers an immediate library refresh on the affected section.',
-    placeholder: 'http://192.168.1.116:32400',
+    placeholder: 'http://plex-server:32400',
     addLabel: 'Add Server',
     authField: 'token',
     authLabel: 'Plex Token',
@@ -29,7 +29,7 @@ const DEFS = {
     icon: SonarrIcon,
     color: 'text-[#2596BE]',
     desc: 'Polls for new TV episode imports and receives webhooks for real-time detection. Add one instance per Sonarr installation.',
-    placeholder: 'http://192.168.1.116:8989',
+    placeholder: 'http://sonarr-server:8989',
     addLabel: 'Add Instance',
     authField: 'api_key',
     authLabel: 'API Key',
@@ -43,7 +43,7 @@ const DEFS = {
     icon: RadarrIcon,
     color: 'text-[#FFCB3D]',
     desc: 'Polls for new movie imports and receives webhooks for real-time detection. Add one instance per Radarr installation.',
-    placeholder: 'http://192.168.1.116:7878',
+    placeholder: 'http://radarr-server:7878',
     addLabel: 'Add Instance',
     authField: 'api_key',
     authLabel: 'API Key',
@@ -81,7 +81,7 @@ function StatusDot({ result }) {
   return <div className={cn('w-2 h-2 rounded-full flex-shrink-0', result.ok ? 'bg-green-400' : 'bg-red-400')} />;
 }
 
-function InstanceRow({ svc, testResult, testing, onTest, onEdit, onDelete, onToggle }) {
+function InstanceRow({ svc, testResult, testing, onTest, onEdit, onDelete, onToggle, confirmingDelete, onCancelDelete }) {
   return (
     <div className="space-y-1.5">
       <div className="flex items-center gap-3 p-3 bg-surface-900 rounded-lg border border-border/60">
@@ -100,9 +100,17 @@ function InstanceRow({ svc, testResult, testing, onTest, onEdit, onDelete, onTog
         <button onClick={onEdit} className="p-1.5 hover:bg-surface-700 text-text-muted hover:text-text-primary rounded transition-colors">
           <Pencil size={13} />
         </button>
-        <button onClick={onDelete} className="p-1.5 hover:bg-red-500/20 text-text-muted hover:text-red-400 rounded transition-colors">
-          <Trash2 size={13} />
-        </button>
+        {confirmingDelete ? (
+          <>
+            <span className="text-text-muted text-xs">Delete?</span>
+            <button onClick={onDelete} className="px-2 py-1 text-xs bg-red-600/20 hover:bg-red-600/30 text-red-400 rounded transition-colors">Yes</button>
+            <button onClick={onCancelDelete} className="px-2 py-1 text-xs bg-surface-700 hover:bg-surface-600 text-text-secondary rounded transition-colors">No</button>
+          </>
+        ) : (
+          <button onClick={onDelete} className="p-1.5 hover:bg-red-500/20 text-text-muted hover:text-red-400 rounded transition-colors">
+            <Trash2 size={13} />
+          </button>
+        )}
       </div>
       {testResult && (
         <div className={cn('flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs',
@@ -225,8 +233,9 @@ export default function Services() {
   const [editingId, setEditingId] = useState(null);
   const [testing, setTesting] = useState({});
   const [testResults, setTestResults] = useState({});
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
 
-  const [aiSettings, setAiSettings] = useState({ whisper_url: 'http://192.168.1.39:9000', ollama_url: 'http://192.168.1.39:11434', ollama_model: 'llama3.1:8b' });
+  const [aiSettings, setAiSettings] = useState({ whisper_url: '', ollama_url: '', ollama_model: 'llama3.1:8b' });
   const [aiStatus, setAiStatus] = useState(null);
   const [testingAi, setTestingAi] = useState(false);
   const [savingAi, setSavingAi] = useState(false);
@@ -253,7 +262,8 @@ export default function Services() {
   }
 
   async function handleDelete(svc) {
-    if (!confirm(`Remove "${svc.name}"?`)) return;
+    if (confirmDeleteId !== svc.id) { setConfirmDeleteId(svc.id); return; }
+    setConfirmDeleteId(null);
     await servicesApi.remove(svc.id);
     setTestResults(r => { const c = { ...r }; delete c[svc.id]; return c; });
     load();
@@ -349,6 +359,8 @@ export default function Services() {
                   onEdit={() => setEditingId(svc.id)}
                   onDelete={() => handleDelete(svc)}
                   onToggle={() => handleToggle(svc)}
+                  confirmingDelete={confirmDeleteId === svc.id}
+                  onCancelDelete={() => setConfirmDeleteId(null)}
                 />
           )}
           {editingId === newKey && (

@@ -8,6 +8,9 @@ import { fileURLToPath } from 'url';
 import { existsSync } from 'fs';
 
 import db from './db/index.js';
+import { requireAuth, isAuthEnabled } from './lib/auth.js';
+import jwt from 'jsonwebtoken';
+import authRouter, { seedAdminUser } from './api/auth.js';
 import librariesRouter from './api/libraries.js';
 import mediaRouter from './api/media.js';
 import jobsRouter from './api/jobs.js';
@@ -36,31 +39,54 @@ const PORT = process.env.PORT || 3001;
 const app = express();
 const httpServer = createServer(app);
 
+const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS
+  ? process.env.ALLOWED_ORIGINS.split(',').map(s => s.trim())
+  : true; // default: allow all origins (self-hosted LAN, no fixed URL)
+
 const io = new Server(httpServer, {
-  cors: { origin: '*', methods: ['GET', 'POST'] }
+  cors: { origin: ALLOWED_ORIGINS, methods: ['GET', 'POST'] },
+  maxHttpBufferSize: 1e6,
 });
 
-app.use(cors());
-app.use(express.json());
+// Socket.io auth middleware — validate JWT if auth is enabled
+io.use((socket, next) => {
+  if (!isAuthEnabled()) return next();
+  const token = socket.handshake.auth?.token || socket.handshake.headers?.authorization?.replace('Bearer ', '');
+  if (!token) return next(new Error('Authentication required'));
+  try {
+    jwt.verify(token, process.env.JWT_SECRET);
+    next();
+  } catch {
+    next(new Error('Invalid or expired token'));
+  }
+});
 
-app.use('/api/libraries', librariesRouter);
-app.use('/api/media', mediaRouter);
-app.use('/api/jobs', jobsRouter);
-app.use('/api/workers', workersRouter);
-app.use('/api/naming', namingRouter);
-app.use('/api/settings', settingsRouter);
-app.use('/api/audiotools', audiotoolsRouter);
-app.use('/api/browse', browseRouter);
+app.disable('x-powered-by');
+app.use(cors({ origin: ALLOWED_ORIGINS }));
+app.use(express.json({ limit: '2mb' }));
+
+// Public routes — no auth required
+app.use('/api/auth', authRouter);
 app.use('/api/webhooks', webhooksRouter);
-app.use('/api/services', servicesRouter);
-app.use('/api/automation', automationRouter);
+
+// Protected routes — JWT required (workers router handles its own auth per-endpoint)
+app.use('/api/libraries',  requireAuth, librariesRouter);
+app.use('/api/media',      requireAuth, mediaRouter);
+app.use('/api/jobs',       requireAuth, jobsRouter);
+app.use('/api/workers',    workersRouter);
+app.use('/api/naming',     requireAuth, namingRouter);
+app.use('/api/settings',   requireAuth, settingsRouter);
+app.use('/api/audiotools', requireAuth, audiotoolsRouter);
+app.use('/api/browse',     requireAuth, browseRouter);
+app.use('/api/services',   requireAuth, servicesRouter);
+app.use('/api/automation', requireAuth, automationRouter);
 
 app.get('/api/health', async (req, res) => {
   const nvenc = await checkNvencAvailable();
   res.json({ ok: true, time: new Date().toISOString(), nvenc });
 });
 
-app.get('/api/health/detailed', async (req, res) => {
+app.get('/api/health/detailed', requireAuth, async (req, res) => {
   const checks = {};
 
   // Redis
@@ -236,9 +262,11 @@ try {
   createQueueWorker('audio-sync',       audioSyncProcessor,     { concurrency: 1 });
   console.log('Built-in job processors active');
 } catch (err) {
-  console.log('Processors not loaded:', err.message);
+  console.error('[FATAL] Processor load failed — no jobs will execute:', err.message);
+  process.exit(1);
 }
 
+seedAdminUser();
 initScheduler();
 startDiscoveryBroadcast(PORT);
 

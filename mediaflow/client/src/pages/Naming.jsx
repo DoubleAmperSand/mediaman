@@ -98,7 +98,7 @@ export default function Naming() {
       fetchLog();
       fetchPreview();
     } catch (err) {
-      alert(err.response?.data?.error || err.message);
+      setLastResult({ error: err.response?.data?.error || err.message });
     }
   }
 

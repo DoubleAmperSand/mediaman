@@ -8,14 +8,17 @@ const FFMPEG = existsSync('/workspace/bin/ffmpeg') ? '/workspace/bin/ffmpeg' : '
 
 export default async function audioRemoveProcessor(job) {
   const { mediaId, filePath, trackIndex } = job.data;
-  await job.updateProgress(5);
 
-  const ext = extname(filePath);
-  const dir = dirname(filePath);
-  const name = basename(filePath, ext);
+  if (!existsSync(filePath)) throw new Error(`Source file not found: ${filePath}`);
+
+  const ext     = extname(filePath);
+  const dir     = dirname(filePath);
+  const name    = basename(filePath, ext);
   const tmpPath = join(dir, `${name}.audio-remove-tmp${ext}`);
 
-  // -map 0 copies all streams, then -map -0:a:<N> removes the target audio track
+  await unlink(tmpPath).catch(() => {});
+  await job.updateProgress(5);
+
   const args = [
     '-i', filePath,
     '-map', '0',
@@ -25,21 +28,23 @@ export default async function audioRemoveProcessor(job) {
     tmpPath
   ];
 
-  await new Promise((resolve, reject) => {
-    const proc = spawn(FFMPEG, args);
-    proc.on('close', code => code === 0 ? resolve() : reject(new Error(`FFmpeg exited ${code}`)));
-    proc.stderr.on('data', () => {}); // suppress output
-  });
+  try {
+    await new Promise((resolve, reject) => {
+      const proc = spawn(FFMPEG, args);
+      proc.on('error', reject);
+      proc.on('close', code => code === 0 ? resolve() : reject(new Error(`FFmpeg exited ${code}`)));
+      proc.stderr.on('data', () => {});
+    });
 
-  await job.updateProgress(85);
+    await job.updateProgress(85);
+    // Atomic swap — rename replaces target in one syscall; original is never deleted first
+    await rename(tmpPath, filePath);
 
-  // Replace original
-  await unlink(filePath);
-  await rename(tmpPath, filePath);
-
-  // Invalidate scan so next scan picks up new track list
-  db.prepare('UPDATE media_files SET scanned_at = NULL WHERE id = ?').run(mediaId);
-
-  await job.updateProgress(100);
-  return { removed: trackIndex, filePath };
+    db.prepare('UPDATE media_files SET scanned_at = NULL WHERE id = ?').run(mediaId);
+    await job.updateProgress(100);
+    return { removed: trackIndex, filePath };
+  } catch (err) {
+    await unlink(tmpPath).catch(() => {});
+    throw err;
+  }
 }

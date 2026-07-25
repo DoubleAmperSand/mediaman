@@ -192,11 +192,11 @@ async function probeAndProcess(filePath) {
         gpu:       getSetting('encode_gpu',   '0')
       };
 
+      const jobId  = `auto-encode-${row.id}-${Date.now()}`;
       const jobData = { mediaId: row.id, filePath, ...encodeDefaults };
-      await encodeQueue.add('encode', jobData, { jobId: `auto-encode-${row.id}-${Date.now()}` });
-
-      // Track in jobs table
-      const jobRecord = await encodeQueue.getJob(`auto-encode-${row.id}-${Date.now() - 1}`);
+      await encodeQueue.add('encode', jobData, { jobId });
+      db.prepare('INSERT OR REPLACE INTO jobs (id, type, status, data) VALUES (?, ?, ?, ?)')
+        .run(jobId, 'encode', 'pending', JSON.stringify(jobData));
       console.log(`[scheduler] Auto-encode queued for: ${basename(filePath)}`);
     }
   } catch (err) {
