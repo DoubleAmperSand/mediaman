@@ -362,11 +362,13 @@ function buildConfigUi() {
           fetch('/api/config').then(r => r.json())
         ]);
         document.getElementById('worker-id').textContent = status.workerId;
-        document.getElementById('serverUrl').value     = config.serverUrl || '';
-        document.getElementById('redisUrl').value      = config.redisUrl || '';
-        document.getElementById('workerName').value    = config.workerName || '';
-        document.getElementById('maxConcurrent').value = config.maxConcurrent || 2;
-        document.getElementById('hasGpu').checked      = !!config.hasGpu;
+        const active = document.activeElement;
+        function setIfUnfocused(id, val) { if (document.getElementById(id) !== active) document.getElementById(id).value = val; }
+        setIfUnfocused('serverUrl', config.serverUrl || '');
+        setIfUnfocused('redisUrl', config.redisUrl || '');
+        setIfUnfocused('workerName', config.workerName || '');
+        setIfUnfocused('maxConcurrent', config.maxConcurrent || 2);
+        if (document.getElementById('hasGpu') !== active) document.getElementById('hasGpu').checked = !!config.hasGpu;
         document.getElementById('workerSecret').placeholder = config.workerSecret ? '••••••••••••••••' : 'Leave blank if no secret is configured';
 
         const dot  = document.getElementById('status-dot');

@@ -40,8 +40,10 @@ export function AuthProvider({ children }) {
 
   const clearMustChange = () => setMustChange(false);
 
+  const updateUser = (partial) => setUser(u => ({ ...u, ...partial }));
+
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout, mustChangePassword, clearMustChange }}>
+    <AuthContext.Provider value={{ user, loading, login, logout, mustChangePassword, clearMustChange, updateUser }}>
       {children}
     </AuthContext.Provider>
   );

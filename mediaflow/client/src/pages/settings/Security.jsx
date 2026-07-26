@@ -26,13 +26,19 @@ function Toast({ message, type }) {
 }
 
 export default function Security() {
-  const { user } = useAuth();
+  const { user, updateUser } = useAuth();
 
   // Auth toggle
   const [authEnabled, setAuthEnabled]       = useState(null);
   const [toggleLoading, setToggleLoading]   = useState(false);
   const [toggleMsg, setToggleMsg]           = useState(null);
   const [confirmDisable, setConfirmDisable] = useState(false);
+
+  // Username change
+  const [newUsername, setNewUsername]         = useState('');
+  const [unPassword, setUnPassword]           = useState('');
+  const [unLoading, setUnLoading]             = useState(false);
+  const [unMsg, setUnMsg]                     = useState(null);
 
   // Password change
   const [currentPassword, setCurrentPassword] = useState('');
@@ -71,6 +77,24 @@ export default function Security() {
       setToggleMsg({ type: 'error', text: err.response?.data?.error || 'Failed to update setting' });
     } finally {
       setToggleLoading(false);
+    }
+  }
+
+  async function handleChangeUsername(e) {
+    e.preventDefault();
+    setUnMsg(null);
+    setUnLoading(true);
+    try {
+      const { token, username } = await authApi.changeUsername(newUsername.trim(), unPassword);
+      localStorage.setItem('mm_token', token);
+      updateUser({ username });
+      setNewUsername('');
+      setUnPassword('');
+      setUnMsg({ type: 'success', text: `Username changed to "${username}".` });
+    } catch (err) {
+      setUnMsg({ type: 'error', text: err.response?.data?.error || 'Failed to change username' });
+    } finally {
+      setUnLoading(false);
     }
   }
 
@@ -256,6 +280,41 @@ export default function Security() {
         </div>
 
         {secretMsg && <div className="mt-3"><Toast message={secretMsg.text} type={secretMsg.type} /></div>}
+      </Section>
+
+      {/* Change username */}
+      <Section
+        title="Change Username"
+        description={`Currently signed in as "${user?.username || 'admin'}".`}
+      >
+        <form onSubmit={handleChangeUsername} className="space-y-4">
+          <div>
+            <label className="block text-text-secondary text-xs mb-1.5">New username</label>
+            <input
+              type="text" autoComplete="username" value={newUsername}
+              onChange={e => setNewUsername(e.target.value)}
+              placeholder={user?.username || 'admin'}
+              className="w-full bg-surface-700 border border-border rounded-lg px-3 py-2.5 text-text-primary text-sm focus:outline-none focus:border-indigo-500 transition-colors"
+              required minLength={2}
+            />
+            <p className="text-text-muted text-xs mt-1">Letters, numbers, _ . - only</p>
+          </div>
+          <div>
+            <label className="block text-text-secondary text-xs mb-1.5">Confirm with your password</label>
+            <input
+              type="password" autoComplete="current-password" value={unPassword}
+              onChange={e => setUnPassword(e.target.value)}
+              className="w-full bg-surface-700 border border-border rounded-lg px-3 py-2.5 text-text-primary text-sm focus:outline-none focus:border-indigo-500 transition-colors"
+              required
+            />
+          </div>
+          {unMsg && <Toast message={unMsg.text} type={unMsg.type} />}
+          <button type="submit" disabled={unLoading}
+            className="flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-medium rounded-lg transition-colors">
+            {unLoading ? <Loader2 size={14} className="animate-spin" /> : <KeyRound size={14} />}
+            Update username
+          </button>
+        </form>
       </Section>
 
       {/* Change password */}

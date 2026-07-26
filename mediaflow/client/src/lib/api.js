@@ -11,8 +11,9 @@ api.interceptors.request.use(config => {
 api.interceptors.response.use(
   r => r,
   err => {
-    // Skip redirect for /auth/me — AuthContext handles that failure itself
-    if (err.response?.status === 401 && !err.config.url.includes('/auth/me')) {
+    // Skip redirect for auth mutation endpoints — a wrong password is a user error, not an expired session
+    const SKIP_LOGOUT = ['/auth/me', '/auth/change-password', '/auth/change-username', '/auth/login'];
+    if (err.response?.status === 401 && !SKIP_LOGOUT.some(u => err.config.url.includes(u))) {
       localStorage.removeItem('mm_token');
       if (window.location.pathname !== '/login') window.location.href = '/login';
     }
@@ -108,6 +109,7 @@ export const auth = {
   config:                ()                             => api.get('/auth/config').then(r => r.data),
   setConfig:             (data)                         => api.put('/auth/config', data).then(r => r.data),
   changePassword:        (currentPassword, newPassword) => api.post('/auth/change-password', { currentPassword, newPassword }).then(r => r.data),
+  changeUsername:        (newUsername, password)        => api.post('/auth/change-username', { newUsername, password }).then(r => r.data),
   workerSecret:          ()                             => api.get('/auth/worker-secret').then(r => r.data),
   regenerateWorkerSecret:()                             => api.post('/auth/worker-secret/regenerate').then(r => r.data),
   deleteWorkerSecret:    ()                             => api.delete('/auth/worker-secret').then(r => r.data),

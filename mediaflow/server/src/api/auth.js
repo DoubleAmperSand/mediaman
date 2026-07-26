@@ -95,6 +95,27 @@ router.delete('/worker-secret', requireAuth, (req, res) => {
   res.json({ ok: true });
 });
 
+router.post('/change-username', requireAuth, async (req, res) => {
+  const { newUsername, password } = req.body;
+  if (!newUsername || !password) return res.status(400).json({ error: 'newUsername and password required' });
+  const trimmed = newUsername.trim();
+  if (trimmed.length < 2) return res.status(400).json({ error: 'Username must be at least 2 characters' });
+  if (!/^[a-zA-Z0-9_.-]+$/.test(trimmed)) return res.status(400).json({ error: 'Username may only contain letters, numbers, _ . -' });
+
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+  if (!user) return res.status(404).json({ error: 'User not found' });
+
+  const ok = await bcrypt.compare(password, user.password_hash);
+  if (!ok) return res.status(401).json({ error: 'Password is incorrect' });
+
+  const conflict = db.prepare('SELECT id FROM users WHERE username = ? AND id != ?').get(trimmed, req.user.id);
+  if (conflict) return res.status(409).json({ error: 'Username already taken' });
+
+  db.prepare('UPDATE users SET username = ? WHERE id = ?').run(trimmed, req.user.id);
+  const token = generateToken({ id: user.id, username: trimmed });
+  res.json({ ok: true, token, username: trimmed });
+});
+
 router.post('/change-password', requireAuth, async (req, res) => {
   const { currentPassword, newPassword } = req.body;
   if (!currentPassword || !newPassword) return res.status(400).json({ error: 'currentPassword and newPassword required' });
