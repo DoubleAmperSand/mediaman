@@ -4,8 +4,6 @@
 
 MediaMan gives you a single dashboard to scan your media library, transcode to modern codecs, analyse quality, fix audio/subtitle issues, and automate everything with a visual workflow builder — all backed by distributed GPU workers that scale across machines.
 
-> Screenshots coming soon.
-
 ---
 
 ## Features
