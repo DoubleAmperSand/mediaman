@@ -4,10 +4,10 @@ on:
   push:
     branches: [main]
     paths:
-      - 'mediaflow/worker/**'
-      - 'mediaflow/server/src/processors/**'
-      - 'mediaflow/server/src/lib/**'
-      - 'mediaflow/server/src/db/**'
+      - 'worker/**'
+      - 'server/src/processors/**'
+      - 'server/src/lib/**'
+      - 'server/src/db/**'
   workflow_dispatch:
     inputs:
       tag:
@@ -39,8 +39,8 @@ jobs:
       - name: Build and push GPU image
         uses: docker/build-push-action@v5
         with:
-          context: ./mediaflow
-          file: ./mediaflow/worker/Dockerfile
+          context: .
+          file: ./worker/Dockerfile
           push: true
           tags: |
             ${{ env.IMAGE }}:latest
@@ -74,8 +74,8 @@ jobs:
       - name: Build and push CPU image
         uses: docker/build-push-action@v5
         with:
-          context: ./mediaflow
-          file: ./mediaflow/worker/Dockerfile.cpu
+          context: .
+          file: ./worker/Dockerfile.cpu
           push: true
           tags: |
             ${{ env.IMAGE }}:cpu

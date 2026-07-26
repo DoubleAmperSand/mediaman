@@ -68,3 +68,15 @@ bin/ffprobe*
 # === OS ===
 .DS_Store
 Thumbs.db
+
+# === MediaMan runtime data (never commit DB or uploads) ===
+data/
+*.db
+*.db-shm
+*.db-wal
+tmp/
+uploads/
+*.tmp
+
+# === mediaflow/ — symlink shim for supervisor compat, not source ===
+mediaflow/
