@@ -523,12 +523,13 @@ function startConfigServer(state) {
 
 // ── Main ──────────────────────────────────────────────────────────────────────
 async function main() {
-  console.log(`MediaMan Worker starting (ID: ${WORKER_ID})`);
-  console.log(`  Name:    ${cfg.workerName}`);
+  console.log(`MediaMan Worker v1.1.0 starting (ID: ${WORKER_ID})`);
+  console.log(`  Name:    ${cfg.workerName || '(not set)'}`);
   console.log(`  Server:  ${cfg.serverUrl || '(not configured)'}`);
   console.log(`  Redis:   ${cfg.redisUrl}`);
   console.log(`  GPU:     ${cfg.hasGpu}`);
   console.log(`  MaxJobs: ${cfg.maxConcurrent}`);
+  console.log(`  Secret:  ${cfg.workerSecret ? 'configured' : 'none'}`);
 
   // Shared mutable state passed to config server
   const state = {
