@@ -234,6 +234,7 @@ function buildConfigUi() {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MediaMan Worker</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg width='32' height='32' viewBox='0 0 512 512' xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='512' height='512' rx='100' fill='%23111'/%3E%3Cpolygon points='120,160 260,90 400,160 400,210 260,140 120,210' fill='%23ff4500'/%3E%3Cpolygon points='120,230 260,160 400,230 400,280 260,210 120,280' fill='%23ff6a00'/%3E%3Cpolygon points='120,300 260,230 400,300 400,350 260,280 120,350' fill='%23ff8c00'/%3E%3C%2Fsvg%3E">
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     :root {
@@ -397,22 +398,41 @@ function buildConfigUi() {
   <div class="toast" id="toast"></div>
 
   <script>
+    // Track which fields the user has edited since the last save.
+    // Polling will never overwrite a dirty field, so typing is always safe.
+    const dirtyFields = new Set();
+    const CONFIG_FIELD_IDS = ['serverUrl','redisUrl','workerName','maxConcurrent','serverMediaPath','workerMediaPath'];
+
+    // Attach input listeners once the DOM is ready (script is at end of body).
+    CONFIG_FIELD_IDS.forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener('input', () => dirtyFields.add(id));
+    });
+
+    function setField(id, val) {
+      if (dirtyFields.has(id)) return;
+      const el = document.getElementById(id);
+      if (el) el.value = val;
+    }
+
     async function load() {
       try {
         const [status, config] = await Promise.all([
           fetch('/api/status').then(r => r.json()),
           fetch('/api/config').then(r => r.json())
         ]);
+
         document.getElementById('worker-id').textContent = status.workerId;
-        const active = document.activeElement;
-        function setIfUnfocused(id, val) { if (document.getElementById(id) !== active) document.getElementById(id).value = val; }
-        setIfUnfocused('serverUrl',       config.serverUrl       || '');
-        setIfUnfocused('redisUrl',        config.redisUrl        || '');
-        setIfUnfocused('workerName',      config.workerName      || '');
-        setIfUnfocused('maxConcurrent',   config.maxConcurrent   || 2);
-        setIfUnfocused('serverMediaPath', config.serverMediaPath || '');
-        setIfUnfocused('workerMediaPath', config.workerMediaPath || '');
-        if (document.getElementById('hasGpu') !== active) document.getElementById('hasGpu').checked = !!config.hasGpu;
+
+        setField('serverUrl',       config.serverUrl       || '');
+        setField('redisUrl',        config.redisUrl        || '');
+        setField('workerName',      config.workerName      || '');
+        setField('maxConcurrent',   config.maxConcurrent   || 2);
+        setField('serverMediaPath', config.serverMediaPath || '');
+        setField('workerMediaPath', config.workerMediaPath || '');
+
+        if (!dirtyFields.has('hasGpu')) document.getElementById('hasGpu').checked = !!config.hasGpu;
+
         const paired = !!config.isPaired;
         document.getElementById('pair-status-row').style.display = paired ? 'flex' : 'none';
         document.getElementById('pair-form').style.display        = paired ? 'none' : 'block';
@@ -420,7 +440,7 @@ function buildConfigUi() {
         const dot  = document.getElementById('status-dot');
         const text = document.getElementById('status-text');
         const connected = status.serverOnline && status.registered;
-        dot.className  = 'status-dot ' + (connected ? 'online' : 'offline');
+        dot.className    = 'status-dot ' + (connected ? 'online' : 'offline');
         text.textContent = connected ? 'Connected to server' : (status.serverUrl ? 'Server unreachable' : 'Not configured');
 
         document.getElementById('s-active').textContent = status.activeJobs;
@@ -462,8 +482,13 @@ function buildConfigUi() {
       try {
         const r = await fetch('/api/config', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
         const d = await r.json();
-        toast(d.ok ? 'Config saved — reconnecting…' : ('Error: ' + (d.error || 'unknown')));
-        setTimeout(load, 2000);
+        if (d.ok) {
+          dirtyFields.clear();
+          toast('Config saved — reconnecting…');
+          setTimeout(load, 2000);
+        } else {
+          toast('Error: ' + (d.error || 'unknown'));
+        }
       } catch (e) { toast('Save failed: ' + e.message); }
     }
 
@@ -514,6 +539,8 @@ function buildConfigUi() {
     function useServer(url, redisUrl) {
       document.getElementById('serverUrl').value = url;
       if (redisUrl) document.getElementById('redisUrl').value = redisUrl;
+      dirtyFields.add('serverUrl');
+      if (redisUrl) dirtyFields.add('redisUrl');
       toast('Server URL set — click Save & Apply to connect');
     }
 
@@ -558,13 +585,13 @@ function startConfigServer(state) {
 
   app.post('/api/config', async (req, res) => {
     const { serverUrl, redisUrl, workerName, maxConcurrent, hasGpu, serverMediaPath, workerMediaPath } = req.body;
-    cfg.serverUrl       = serverUrl       || cfg.serverUrl;
-    cfg.redisUrl        = redisUrl        || cfg.redisUrl;
-    cfg.workerName      = workerName      || cfg.workerName;
-    cfg.maxConcurrent   = maxConcurrent   || cfg.maxConcurrent;
-    cfg.hasGpu          = !!hasGpu;
-    cfg.serverMediaPath = serverMediaPath ?? cfg.serverMediaPath;
-    cfg.workerMediaPath = workerMediaPath ?? cfg.workerMediaPath;
+    if (typeof serverUrl       === 'string') cfg.serverUrl       = serverUrl;
+    if (typeof redisUrl        === 'string') cfg.redisUrl        = redisUrl;
+    if (typeof workerName      === 'string') cfg.workerName      = workerName;
+    if (typeof maxConcurrent   === 'number' && maxConcurrent > 0) cfg.maxConcurrent = maxConcurrent;
+    if (typeof hasGpu          === 'boolean') cfg.hasGpu         = hasGpu;
+    if (typeof serverMediaPath === 'string') cfg.serverMediaPath = serverMediaPath;
+    if (typeof workerMediaPath === 'string') cfg.workerMediaPath = workerMediaPath;
     saveConfig(cfg);
     res.json({ ok: true });
     setTimeout(async () => {
