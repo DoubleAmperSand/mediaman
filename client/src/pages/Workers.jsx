@@ -350,23 +350,30 @@ function UnraidInstructions() {
           </div>
         </Step>
 
-        <Step num={3} title="Add a path (volume)">
-          <p className="text-text-muted text-xs mb-2">Click <strong className="text-text-secondary">Add another Path</strong> and fill in:</p>
-          <div className="bg-surface-700/50 rounded-lg border border-border p-3 space-y-2">
-            <SettingRow label="Container Path" value="/workspace" />
+        <Step num={3} title="Add paths (volumes)">
+          <p className="text-text-muted text-xs mb-2">Click <strong className="text-text-secondary">Add another Path</strong> twice — one for config, one for media access. These paths survive container updates.</p>
+          <p className="text-text-muted text-xs font-medium text-text-secondary mb-1.5">Config (required — stores settings and pairing token):</p>
+          <div className="bg-surface-700/50 rounded-lg border border-border p-3 space-y-2 mb-3">
+            <SettingRow label="Container Path" value="/app/data" />
             <SettingRow label="Host Path" value="/mnt/user/appdata/mediaman-worker" />
+            <SettingRow label="Access Mode" value="Read/Write" />
+          </div>
+          <p className="text-text-muted text-xs font-medium text-text-secondary mb-1.5">Media access (required — lets the worker read and write your files):</p>
+          <div className="bg-surface-700/50 rounded-lg border border-border p-3 space-y-2">
+            <SettingRow label="Container Path" value="/mnt/user" />
+            <SettingRow label="Host Path" value="/mnt/user" />
             <SettingRow label="Access Mode" value="Read/Write" />
           </div>
         </Step>
 
         <Step num={4} title="Add environment variables">
-          <p className="text-text-muted text-xs mb-2">Click <strong className="text-text-secondary">Add another Variable</strong> for each:</p>
+          <p className="text-text-muted text-xs mb-2">Click <strong className="text-text-secondary">Add another Variable</strong> for each. These survive container updates and act as defaults even if the config volume is wiped.</p>
           <div className="bg-surface-700/50 rounded-lg border border-border p-3 space-y-2">
             <SettingRow label="WORKER_NAME" value="unraid-worker" note="Any name to identify this machine" />
+            <SettingRow label="SERVER_URL" value="http://192.168.1.x:9050" note="Your MediaMan server address — required for pairing" />
+            <SettingRow label="REDIS_URL" value="redis://192.168.1.x:6379" note="Your Redis address" />
             <SettingRow label="HAS_GPU" value="false" note="Set to true if this machine has an NVIDIA GPU" />
             <SettingRow label="MAX_CONCURRENT" value="2" note="Increase for faster machines" />
-            <SettingRow label="SERVER_URL" value="" note="Leave blank — auto-discovers on the local network" />
-            <SettingRow label="REDIS_URL" value="" note="Leave blank — auto-discovers on the local network" />
           </div>
         </Step>
 
@@ -378,10 +385,13 @@ function UnraidInstructions() {
           <p className="text-text-muted text-xs mt-2">Then go to <strong className="text-text-secondary">Settings → Docker</strong>, toggle Docker off and back on, and try again.</p>
         </Step>
 
-        <Step num={6} title="Apply and verify">
-          <p className="text-text-muted text-xs mb-2">Click <strong className="text-text-secondary">Apply</strong>. The container starts and should appear in the Workers page within 30 seconds.</p>
-          <p className="text-text-muted text-xs">If it doesn't connect automatically, open the worker's config UI and enter the server URL manually:</p>
+        <Step num={6} title="Apply and pair">
+          <p className="text-text-muted text-xs mb-2">Click <strong className="text-text-secondary">Apply</strong>. Once the container starts, open the worker's Config UI:</p>
           <CodeBlock code="http://unraid-ip:4000" />
+          <p className="text-text-muted text-xs mt-2 mb-2">Then click <strong className="text-text-secondary">Pair Worker</strong> on this page to get a 6-digit code and enter it in the Config UI under <strong className="text-text-secondary">Server Pairing</strong>. The worker will appear here within 30 seconds of pairing.</p>
+          <Note>
+            Once paired, the worker token is stored in <code className="text-indigo-300">/mnt/user/appdata/mediaman-worker/worker-config.json</code> on your Unraid server. It survives <strong>Check for Updates → Apply Update</strong> as long as the <code className="text-indigo-300">/app/data</code> path is mapped correctly above.
+          </Note>
         </Step>
       </div>
     </div>
