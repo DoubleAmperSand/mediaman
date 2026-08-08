@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { dirname } from 'path';
 
-const CONFIG_PATH = process.env.CONFIG_PATH || '/app/data/worker-config.json';
+const CONFIG_PATH = process.env.CONFIG_PATH || '/workspace/worker-config.json';
 
 const defaults = {
   serverUrl:       process.env.SERVER_URL        || '',

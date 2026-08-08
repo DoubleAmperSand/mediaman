@@ -32,7 +32,7 @@ services:
     volumes:
       - ${MEDIA_HOST_DIR:-/mnt/user/Media}:/mnt/Media:rw
       - ${TEMP_HOST_DIR:-/mnt/Temp}:/mnt/Temp:rw
-      - worker_data:/app/data
+      - worker_data:/workspace
     environment:
       - SERVER_URL=${SERVER_URL:-}
       - REDIS_URL=${REDIS_URL:-redis://localhost:6379}

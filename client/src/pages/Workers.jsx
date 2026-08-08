@@ -354,7 +354,7 @@ function UnraidInstructions() {
           <p className="text-text-muted text-xs mb-2">Click <strong className="text-text-secondary">Add another Path</strong> for each of the three paths below.</p>
           <p className="text-text-muted text-xs font-medium text-text-secondary mb-1.5">1 — Config (stores settings and pairing token, survives updates):</p>
           <div className="bg-surface-700/50 rounded-lg border border-border p-3 space-y-2 mb-3">
-            <SettingRow label="Container Path" value="/app/data" />
+            <SettingRow label="Container Path" value="/workspace" />
             <SettingRow label="Host Path" value="/mnt/user/appdata/mediaman-worker" />
             <SettingRow label="Access Mode" value="Read/Write" />
           </div>
@@ -399,7 +399,7 @@ function UnraidInstructions() {
           <CodeBlock code="http://unraid-ip:4000" />
           <p className="text-text-muted text-xs mt-2 mb-2">Then click <strong className="text-text-secondary">Pair Worker</strong> on this page to get a 6-digit code and enter it in the Config UI under <strong className="text-text-secondary">Server Pairing</strong>. The worker will appear here within 30 seconds of pairing.</p>
           <Note>
-            Once paired, the worker token is stored in <code className="text-indigo-300">/mnt/user/appdata/mediaman-worker/worker-config.json</code> on your Unraid server. It survives <strong>Check for Updates → Apply Update</strong> as long as the <code className="text-indigo-300">/app/data</code> path is mapped correctly above.
+            Once paired, the worker token is stored in <code className="text-indigo-300">/mnt/user/appdata/mediaman-worker/worker-config.json</code> on your Unraid server. It survives <strong>Check for Updates → Apply Update</strong> as long as the <code className="text-indigo-300">/workspace</code> path is mapped correctly above.
           </Note>
         </Step>
       </div>
