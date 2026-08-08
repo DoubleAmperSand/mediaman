@@ -170,7 +170,13 @@ const CONCURRENCY_MAP = {
 };
 
 function makeConnection() {
-  return new IORedis(cfg.redisUrl, { maxRetriesPerRequest: null, enableReadyCheck: false });
+  const conn = new IORedis(cfg.redisUrl, { maxRetriesPerRequest: null, enableReadyCheck: false });
+  // Without an 'error' listener, a failed (re)connect re-throws as an uncaughtException and
+  // kills the whole worker process — which is exactly what makes the Config UI go
+  // "failed to fetch" after a Redis or Server URL change. Log it and let ioredis reconnect
+  // in the background (maxRetriesPerRequest:null) until Redis is reachable again.
+  conn.on('error', (err) => console.warn(`[redis] ${err.code || err.message} — reconnecting in background`));
+  return conn;
 }
 
 async function startWorkers(processors) {
@@ -700,6 +706,13 @@ function startConfigServer(state) {
     console.log(`Config UI → http://${getLocalIp()}:${port}`);
   });
 }
+
+// Last-resort safety net. A stray unhandled Redis/network error must not tear down the
+// worker process — if it does, the Config UI becomes unreachable ("failed to fetch") and
+// the operator can no longer fix the very setting that caused it. Log loudly; do not exit.
+// (Intentional process.exit calls for graceful shutdown are unaffected.)
+process.on('unhandledRejection', (reason) => console.error('[unhandledRejection]', reason?.stack || reason?.message || reason));
+process.on('uncaughtException',  (err)    => console.error('[uncaughtException]', err?.stack || err?.message || err));
 
 // ── Main ──────────────────────────────────────────────────────────────────────
 async function main() {
