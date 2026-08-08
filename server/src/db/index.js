@@ -188,6 +188,16 @@ try {
   try { db.exec("ALTER TABLE workflow_runs ADD COLUMN workflow_id TEXT"); } catch {}
   try { db.exec("CREATE INDEX IF NOT EXISTS idx_jobs_workflow_run ON jobs(workflow_run_id)"); } catch {}
   try { db.exec("ALTER TABLE users ADD COLUMN must_change_password INTEGER DEFAULT 0"); } catch {}
+  try { db.exec("ALTER TABLE workers ADD COLUMN token TEXT"); } catch {}
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS pairing_codes (
+      code TEXT PRIMARY KEY,
+      expires_at TEXT NOT NULL,
+      used INTEGER DEFAULT 0,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (

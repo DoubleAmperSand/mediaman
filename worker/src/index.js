@@ -82,7 +82,8 @@ let discoveredServers = [];
 // ── Registration & heartbeat ─────────────────────────────────────────────────
 function authHeaders() {
   const h = { 'Content-Type': 'application/json' };
-  if (cfg.workerSecret) h['Authorization'] = `Bearer ${cfg.workerSecret}`;
+  if (cfg.workerToken)  h['X-Worker-Token']  = cfg.workerToken;
+  else if (cfg.workerSecret) h['Authorization'] = `Bearer ${cfg.workerSecret}`;
   return h;
 }
 
@@ -312,10 +313,6 @@ function buildConfigUi() {
         <label>Max Concurrent Jobs</label>
         <input type="number" id="maxConcurrent" min="1" max="16">
       </div>
-      <div class="field" style="grid-column: span 2">
-        <label>Worker Secret <span style="color:var(--muted);font-weight:400">(from Settings → Security on the server)</span></label>
-        <input type="password" id="workerSecret" placeholder="Leave blank if no secret is configured">
-      </div>
     </div>
     <div class="toggle-row" style="margin-top:14px">
       <div>
@@ -330,6 +327,28 @@ function buildConfigUi() {
     <div class="actions">
       <button class="btn btn-primary" onclick="saveConfig()">Save &amp; Apply</button>
       <button class="btn btn-secondary" onclick="discoverServers()">🔍 Discover Server</button>
+    </div>
+  </div>
+
+  <!-- Pairing -->
+  <div class="card">
+    <h2>Server Pairing</h2>
+    <div id="pair-status-row" style="display:none;align-items:center;justify-content:space-between;padding:10px 14px;background:rgba(63,185,80,0.1);border:1px solid rgba(63,185,80,0.3);border-radius:8px;margin-bottom:14px">
+      <div style="display:flex;align-items:center;gap:8px">
+        <span style="color:var(--green);font-size:1rem">✓</span>
+        <span style="font-size:0.875rem;color:var(--green);font-weight:500">Paired with server</span>
+      </div>
+      <button class="btn btn-secondary" style="padding:4px 10px;font-size:0.75rem" onclick="unpair()">Unpair</button>
+    </div>
+    <div id="pair-form">
+      <p style="font-size:0.8rem;color:var(--muted);margin-bottom:14px">Generate a pairing code in the MediaMan server UI (Workers page → Pair Worker), then enter it below. Make sure the Server URL above is saved first.</p>
+      <div style="display:flex;gap:8px;align-items:flex-end">
+        <div class="field" style="flex:1;margin-bottom:0">
+          <label>6-Digit Pairing Code</label>
+          <input type="text" id="pairCode" placeholder="123456" maxlength="6" style="letter-spacing:0.3em;font-size:1.1rem;text-align:center">
+        </div>
+        <button class="btn btn-primary" onclick="doPair()" style="flex-shrink:0">Pair</button>
+      </div>
     </div>
   </div>
 
@@ -369,7 +388,9 @@ function buildConfigUi() {
         setIfUnfocused('workerName', config.workerName || '');
         setIfUnfocused('maxConcurrent', config.maxConcurrent || 2);
         if (document.getElementById('hasGpu') !== active) document.getElementById('hasGpu').checked = !!config.hasGpu;
-        document.getElementById('workerSecret').placeholder = config.workerSecret ? '••••••••••••••••' : 'Leave blank if no secret is configured';
+        const paired = !!config.isPaired;
+        document.getElementById('pair-status-row').style.display = paired ? 'flex' : 'none';
+        document.getElementById('pair-form').style.display        = paired ? 'none' : 'block';
 
         const dot  = document.getElementById('status-dot');
         const text = document.getElementById('status-text');
@@ -404,14 +425,12 @@ function buildConfigUi() {
     }
 
     async function saveConfig() {
-      const secretVal = document.getElementById('workerSecret').value.trim();
       const body = {
         serverUrl:     document.getElementById('serverUrl').value.trim(),
         redisUrl:      document.getElementById('redisUrl').value.trim(),
         workerName:    document.getElementById('workerName').value.trim(),
         maxConcurrent: parseInt(document.getElementById('maxConcurrent').value) || 2,
-        hasGpu:        document.getElementById('hasGpu').checked,
-        workerSecret:  secretVal
+        hasGpu:        document.getElementById('hasGpu').checked
       };
       try {
         const r = await fetch('/api/config', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
@@ -419,6 +438,30 @@ function buildConfigUi() {
         toast(d.ok ? 'Config saved — reconnecting…' : ('Error: ' + (d.error || 'unknown')));
         setTimeout(load, 2000);
       } catch (e) { toast('Save failed: ' + e.message); }
+    }
+
+    async function doPair() {
+      const code = document.getElementById('pairCode').value.trim();
+      if (code.length !== 6 || !/^\d+$/.test(code)) { toast('Enter the 6-digit code from the server UI'); return; }
+      try {
+        const r = await fetch('/api/pair', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ code }) });
+        const d = await r.json();
+        if (d.ok) {
+          toast('Paired! Connecting to server…');
+          document.getElementById('pairCode').value = '';
+          setTimeout(load, 1500);
+        } else {
+          toast('Pairing failed: ' + (d.error || 'unknown'));
+        }
+      } catch (e) { toast('Pairing failed: ' + e.message); }
+    }
+
+    async function unpair() {
+      try {
+        await fetch('/api/unpair', { method: 'POST' });
+        toast('Unpaired — enter a new pairing code to reconnect');
+        setTimeout(load, 500);
+      } catch (e) { toast('Unpair failed: ' + e.message); }
     }
 
     async function discoverServers() {
@@ -482,23 +525,53 @@ function startConfigServer(state) {
   });
 
   app.get('/api/config', (_req, res) => {
-    res.json({ ...cfg, controlPort: undefined });
+    const { workerToken: _t, controlPort: _p, ...safe } = cfg;
+    res.json({ ...safe, isPaired: !!cfg.workerToken });
   });
 
   app.post('/api/config', async (req, res) => {
-    const { serverUrl, redisUrl, workerName, maxConcurrent, hasGpu, workerSecret } = req.body;
+    const { serverUrl, redisUrl, workerName, maxConcurrent, hasGpu } = req.body;
     cfg.serverUrl     = serverUrl     || cfg.serverUrl;
     cfg.redisUrl      = redisUrl      || cfg.redisUrl;
     cfg.workerName    = workerName    || cfg.workerName;
     cfg.maxConcurrent = maxConcurrent || cfg.maxConcurrent;
     cfg.hasGpu        = !!hasGpu;
-    if (typeof workerSecret === 'string') cfg.workerSecret = workerSecret;
     saveConfig(cfg);
     res.json({ ok: true });
-    // Reconnect async
     setTimeout(async () => {
       try { await restartWorkers(); } catch (_) {}
     }, 500);
+  });
+
+  app.post('/api/pair', async (req, res) => {
+    const { code } = req.body;
+    if (!code) return res.status(400).json({ error: 'code required' });
+    if (!cfg.serverUrl) return res.status(400).json({ error: 'Server URL not configured — save it first' });
+    try {
+      const r = await fetch(`${cfg.serverUrl}/api/workers/pair`, {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify({ code, workerId: WORKER_ID, workerName: cfg.workerName }),
+        signal:  AbortSignal.timeout(10000)
+      });
+      const data = await r.json();
+      if (!r.ok) return res.status(400).json({ error: data.error || 'Pairing failed' });
+      cfg.workerToken  = data.token;
+      cfg.workerSecret = '';
+      saveConfig(cfg);
+      res.json({ ok: true });
+      setTimeout(async () => {
+        try { await restartWorkers(); } catch (_) {}
+      }, 300);
+    } catch (e) {
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  app.post('/api/unpair', (req, res) => {
+    cfg.workerToken = '';
+    saveConfig(cfg);
+    res.json({ ok: true });
   });
 
   app.get('/api/discovery', (_req, res) => {

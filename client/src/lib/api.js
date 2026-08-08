@@ -86,9 +86,10 @@ export const audiotools = {
 };
 
 export const workers = {
-  list:    () => api.get('/workers').then(r => r.data),
-  command: (id, command, value) => api.post(`/workers/${id}/command`, { command, value }).then(r => r.data),
-  remove:  (id) => api.delete(`/workers/${id}`).then(r => r.data)
+  list:             () => api.get('/workers').then(r => r.data),
+  command:          (id, command, value) => api.post(`/workers/${id}/command`, { command, value }).then(r => r.data),
+  remove:           (id) => api.delete(`/workers/${id}`).then(r => r.data),
+  generatePairingCode: () => api.post('/workers/pairing-code').then(r => r.data),
 };
 
 export const services = {

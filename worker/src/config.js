@@ -8,6 +8,7 @@ const defaults = {
   redisUrl:      process.env.REDIS_URL      || 'redis://localhost:6379',
   workerName:    process.env.WORKER_NAME    || '',
   workerSecret:  process.env.WORKER_SECRET  || '',
+  workerToken:   '',
   maxConcurrent: parseInt(process.env.MAX_CONCURRENT || '2'),
   hasGpu:        process.env.HAS_GPU        === 'true',
   controlPort:   parseInt(process.env.CONTROL_PORT   || '4000')

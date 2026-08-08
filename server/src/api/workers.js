@@ -1,6 +1,7 @@
 import { Router } from 'express';
+import { randomBytes } from 'crypto';
 import db from '../db/index.js';
-import { requireAuth, requireWorkerSecret } from '../lib/auth.js';
+import { requireAuth, requireWorkerAuth, requireWorkerSecret, generateWorkerToken } from '../lib/auth.js';
 
 const router = Router();
 
@@ -14,7 +15,7 @@ router.get('/', requireAuth, (req, res) => {
   res.json(result);
 });
 
-router.post('/register', requireWorkerSecret, (req, res) => {
+router.post('/register', requireWorkerAuth, (req, res) => {
   const { id, name, host, has_gpu = 0, max_concurrent = 2, control_url } = req.body;
   if (!id) return res.status(400).json({ error: 'id required' });
 
@@ -38,7 +39,7 @@ router.post('/register', requireWorkerSecret, (req, res) => {
   res.json({ ok: true, id });
 });
 
-router.put('/:id/heartbeat', requireWorkerSecret, (req, res) => {
+router.put('/:id/heartbeat', requireWorkerAuth, (req, res) => {
   const { current_job, status = 'online' } = req.body;
   db.prepare(`
     UPDATE workers
@@ -86,6 +87,37 @@ router.post('/:id/command', requireAuth, async (req, res) => {
 router.delete('/:id', requireAuth, (req, res) => {
   db.prepare('DELETE FROM workers WHERE id = ?').run(req.params.id);
   res.json({ ok: true });
+});
+
+// ── Pairing code system ───────────────────────────────────────────────────────
+
+router.post('/pairing-code', requireAuth, (req, res) => {
+  db.prepare("DELETE FROM pairing_codes WHERE expires_at < CURRENT_TIMESTAMP").run();
+  const code      = String(Math.floor(100000 + Math.random() * 900000));
+  const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+  db.prepare("INSERT OR REPLACE INTO pairing_codes (code, expires_at, used) VALUES (?, ?, 0)").run(code, expiresAt);
+  res.json({ ok: true, code, expiresAt });
+});
+
+router.post('/pair', (req, res) => {
+  const { code, workerId, workerName } = req.body;
+  if (!code || !workerId) return res.status(400).json({ error: 'code and workerId required' });
+
+  const row = db.prepare(
+    "SELECT * FROM pairing_codes WHERE code = ? AND used = 0 AND expires_at > CURRENT_TIMESTAMP"
+  ).get(code);
+  if (!row) return res.status(400).json({ error: 'Invalid or expired pairing code' });
+
+  db.prepare("UPDATE pairing_codes SET used = 1 WHERE code = ?").run(code);
+
+  const token = generateWorkerToken();
+
+  const updated = db.prepare("UPDATE workers SET token = ? WHERE id = ?").run(token, workerId).changes;
+  if (!updated) {
+    db.prepare("INSERT INTO workers (id, name, token) VALUES (?, ?, ?)").run(workerId, workerName || workerId, token);
+  }
+
+  res.json({ ok: true, token });
 });
 
 export default router;

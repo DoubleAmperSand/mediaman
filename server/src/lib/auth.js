@@ -65,3 +65,23 @@ export function ensureWorkerSecret() {
 export function generateToken(payload) {
   return jwt.sign(payload, JWT_SECRET, { expiresIn: '7d' });
 }
+
+export function generateWorkerToken() {
+  return randomBytes(32).toString('hex');
+}
+
+export function requireWorkerAuth(req, res, next) {
+  const workerToken = req.headers['x-worker-token'];
+  if (workerToken) {
+    try {
+      const worker = db.prepare('SELECT id FROM workers WHERE token = ?').get(workerToken);
+      if (worker) {
+        req.workerId = worker.id;
+        return next();
+      }
+    } catch {}
+    return res.status(401).json({ error: 'Invalid worker token' });
+  }
+  // Fall back to legacy shared secret
+  return requireWorkerSecret(req, res, next);
+}

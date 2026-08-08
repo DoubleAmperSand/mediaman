@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef } from 'react';
 import {
   Server, Cpu, Activity, Pause, Play, Square, Trash2, Minus, Plus,
-  ExternalLink, RefreshCw, CheckCircle2, X, Copy, Check, ChevronDown, ChevronUp
+  ExternalLink, RefreshCw, CheckCircle2, X, Copy, Check, ChevronDown, ChevronUp, Link2
 } from 'lucide-react';
 import { workers as workersApi } from '../lib/api.js';
 import { timeAgo, cn } from '../lib/utils.js';
@@ -18,6 +18,7 @@ export default function Workers() {
   const [loading, setLoading]       = useState(false);
   const [toast, setToast]           = useState(null);
   const [showGuide, setShowGuide]   = useState(false);
+  const [showPairModal, setShowPairModal] = useState(false);
   const intervalRef = useRef(null);
 
   function showToast(msg, error = false) {
@@ -74,13 +75,20 @@ export default function Workers() {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <button
+            onClick={() => setShowPairModal(true)}
+            className="flex items-center gap-1.5 px-3 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-sm transition-colors"
+          >
+            <Link2 size={14} />
+            Pair Worker
+          </button>
           {hasWorkers && (
             <button
               onClick={() => setShowGuide(v => !v)}
-              className="flex items-center gap-1.5 px-3 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-sm transition-colors"
+              className="flex items-center gap-1.5 px-3 py-2 bg-surface-700 hover:bg-surface-600 text-text-secondary hover:text-text-primary rounded-lg text-sm transition-colors"
             >
               {showGuide ? <ChevronUp size={14} /> : <Plus size={14} />}
-              Add Worker
+              Setup Guide
             </button>
           )}
           <button
@@ -110,6 +118,11 @@ export default function Workers() {
       {/* Setup guide — shown always when no workers, or toggled when there are workers */}
       {(!hasWorkers || showGuide) && <SetupGuide />}
 
+      {/* Pair modal */}
+      {showPairModal && (
+        <PairModal onClose={() => setShowPairModal(false)} onPaired={() => { setShowPairModal(false); fetchWorkers(); }} />
+      )}
+
       {/* Toast */}
       {toast && (
         <div className={cn(
@@ -122,6 +135,129 @@ export default function Workers() {
           <span>{toast.msg}</span>
         </div>
       )}
+    </div>
+  );
+}
+
+// ── Pair modal ────────────────────────────────────────────────────────────────
+
+function PairModal({ onClose, onPaired }) {
+  const [codeData, setCodeData]     = useState(null);
+  const [loading, setLoading]       = useState(false);
+  const [error, setError]           = useState('');
+  const [secondsLeft, setSecondsLeft] = useState(0);
+  const timerRef = useRef(null);
+
+  async function generateCode() {
+    setLoading(true);
+    setError('');
+    try {
+      const data = await workersApi.generatePairingCode();
+      setCodeData(data);
+      const expiry = new Date(data.expiresAt).getTime();
+      clearInterval(timerRef.current);
+      timerRef.current = setInterval(() => {
+        const left = Math.max(0, Math.round((expiry - Date.now()) / 1000));
+        setSecondsLeft(left);
+        if (left === 0) clearInterval(timerRef.current);
+      }, 1000);
+      setSecondsLeft(Math.round((expiry - Date.now()) / 1000));
+    } catch (e) {
+      setError(e.response?.data?.error || e.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    generateCode();
+    return () => clearInterval(timerRef.current);
+  }, []);
+
+  const expired = codeData && secondsLeft === 0;
+  const mins = Math.floor(secondsLeft / 60);
+  const secs = secondsLeft % 60;
+  const countdown = `${mins}:${String(secs).padStart(2, '0')}`;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
+      <div className="bg-surface-800 border border-border rounded-2xl shadow-2xl w-full max-w-md mx-4 overflow-hidden">
+        {/* Header */}
+        <div className="flex items-center justify-between px-6 py-4 border-b border-border">
+          <div className="flex items-center gap-2.5">
+            <Link2 size={18} className="text-indigo-400" />
+            <h2 className="text-text-primary font-semibold text-base">Pair a Worker</h2>
+          </div>
+          <button onClick={onClose} className="text-text-muted hover:text-text-primary transition-colors">
+            <X size={18} />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="px-6 py-6 space-y-5">
+          <p className="text-text-secondary text-sm leading-relaxed">
+            Enter this code in the worker's Config UI (port 4000) under <strong className="text-text-primary">Server Pairing</strong>.
+            The worker will connect automatically once paired.
+          </p>
+
+          {error && (
+            <div className="bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2 text-red-400 text-xs">{error}</div>
+          )}
+
+          {loading && (
+            <div className="flex items-center justify-center py-8">
+              <RefreshCw size={22} className="animate-spin text-indigo-400" />
+            </div>
+          )}
+
+          {codeData && !loading && (
+            <div className="space-y-4">
+              {/* Big code display */}
+              <div className={cn(
+                'rounded-xl border p-6 text-center transition-all',
+                expired ? 'border-red-500/30 bg-red-500/5' : 'border-indigo-500/30 bg-indigo-500/5'
+              )}>
+                <div className={cn(
+                  'text-5xl font-mono font-bold tracking-[0.25em] mb-3',
+                  expired ? 'text-text-muted line-through' : 'text-indigo-300'
+                )}>
+                  {codeData.code}
+                </div>
+                {expired ? (
+                  <p className="text-red-400 text-xs font-medium">Code expired</p>
+                ) : (
+                  <p className="text-text-muted text-xs">
+                    Expires in <span className={cn('font-mono font-semibold', secondsLeft < 60 ? 'text-amber-400' : 'text-text-secondary')}>{countdown}</span>
+                  </p>
+                )}
+              </div>
+
+              {expired && (
+                <button
+                  onClick={generateCode}
+                  className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-sm font-medium transition-colors"
+                >
+                  <RefreshCw size={14} />
+                  Generate New Code
+                </button>
+              )}
+            </div>
+          )}
+
+          <div className="bg-surface-700/50 rounded-lg border border-border px-3 py-2.5 text-xs text-text-muted space-y-1">
+            <p><strong className="text-text-secondary">Steps:</strong></p>
+            <p>1. Open the worker Config UI at <code className="text-indigo-300">http://worker-ip:4000</code></p>
+            <p>2. Set the Server URL and click <strong className="text-text-secondary">Save &amp; Apply</strong></p>
+            <p>3. Enter the code above under <strong className="text-text-secondary">Server Pairing</strong> and click <strong className="text-text-secondary">Pair</strong></p>
+          </div>
+        </div>
+
+        <div className="px-6 pb-5">
+          <button onClick={onClose} className="w-full px-4 py-2 bg-surface-700 hover:bg-surface-600 text-text-secondary rounded-lg text-sm transition-colors">
+            Done
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
