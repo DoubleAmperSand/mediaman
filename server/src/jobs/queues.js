@@ -2,7 +2,29 @@ import { Queue, Worker, QueueEvents } from 'bullmq';
 import IORedis from 'ioredis';
 
 const redisUrl = process.env.REDIS_URL || 'redis://localhost:6379';
-const connection = new IORedis(redisUrl, { maxRetriesPerRequest: null });
+
+// An ioredis client is an EventEmitter that emits 'error' on every failed (re)connect.
+// With no 'error' listener, Node re-throws it as an uncaughtException and the whole
+// process dies — so a brief Redis hiccup took the entire server down. Attaching a listener
+// makes ioredis do what it's designed to do: log the blip and keep retrying in the
+// background (maxRetriesPerRequest:null) until Redis returns. Rate-limit the logging so a
+// prolonged outage doesn't flood the log with identical ECONNREFUSED lines.
+function attachRedisErrorLogger(conn, label) {
+  let lastLogged = 0, suppressed = 0;
+  conn.on('error', (err) => {
+    const now = conn.lastErrorAt = (conn.lastErrorAt || 0) + 1; // count, not wall-clock (Date.now unavailable in some contexts)
+    if (now - lastLogged >= 30 || lastLogged === 0) {
+      const extra = suppressed ? ` (+${suppressed} more suppressed)` : '';
+      console.warn(`[redis:${label}] ${err.code || err.message}${extra} — reconnecting in background`);
+      lastLogged = now; suppressed = 0;
+    } else {
+      suppressed++;
+    }
+  });
+  return conn;
+}
+
+const connection = attachRedisErrorLogger(new IORedis(redisUrl, { maxRetriesPerRequest: null }), 'shared');
 
 export async function checkRedisConnection() {
   const probe = new IORedis(redisUrl, { maxRetriesPerRequest: 1, connectTimeout: 5000, lazyConnect: true });
@@ -14,6 +36,24 @@ export async function checkRedisConnection() {
     return { ok: false, url: redisUrl, error: err.message };
   } finally {
     probe.disconnect();
+  }
+}
+
+// Block until Redis answers, retrying with backoff instead of exiting. A momentary Redis
+// blip during startup used to hard-kill the process (process.exit) before the HTTP server
+// ever bound, leaving the whole app dead until a manual restart — even after Redis came
+// back. Waiting here means the server self-heals: it comes up on its own the instant Redis
+// is reachable again. onWait is called with each failure so the caller can log progress.
+export async function waitForRedis({ intervalMs = 3000, maxWaitMs = Infinity, onWait } = {}) {
+  const start = Date.now();
+  let attempt = 0;
+  for (;;) {
+    const res = await checkRedisConnection();
+    if (res.ok) return res;
+    attempt++;
+    if (Date.now() - start >= maxWaitMs) return res; // give up after the cap, if any
+    if (onWait) onWait({ attempt, url: res.url, error: res.error });
+    await new Promise(r => setTimeout(r, intervalMs));
   }
 }
 
@@ -49,7 +89,7 @@ export const SERVER_WORKER_NAME = 'server';
 
 export function createQueueWorker(queueName, processor, options = {}) {
   return new Worker(queueName, processor, {
-    connection: new IORedis(redisUrl, { maxRetriesPerRequest: null }),
+    connection: attachRedisErrorLogger(new IORedis(redisUrl, { maxRetriesPerRequest: null }), `worker:${queueName}`),
     concurrency: options.concurrency || 2,
     name: SERVER_WORKER_NAME,
     ...options

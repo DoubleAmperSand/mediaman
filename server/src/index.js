@@ -29,7 +29,7 @@ import {
   scanQueue, encodeQueue, verifyQueue, audioRemoveQueue,
   subtitleExtQueue, foreignScanQueue, subtitleBurnQueue,
   audioPatchQueue, subtitleRemoveQueue, trackRemoveQueue, audioSyncQueue,
-  createQueueWorker, checkRedisConnection
+  createQueueWorker, checkRedisConnection, waitForRedis
 } from './jobs/queues.js';
 import { checkNvencAvailable } from './lib/ffmpeg.js';
 import { notify } from './lib/notifications.js';
@@ -42,6 +42,18 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3001;
 const app = express();
 const httpServer = createServer(app);
+
+// Last-resort safety net. A single unhandled rejection or uncaught exception — most often a
+// transient Redis/network error escaping some async path — would otherwise tear down the
+// whole server, and on restart it could crash-loop against the same outage. For a
+// long-running self-hosted service, staying up in a degraded state and recovering when the
+// dependency returns beats dying. Log loudly; do not exit.
+process.on('unhandledRejection', (reason) => {
+  console.error('[unhandledRejection]', reason?.stack || reason?.message || reason);
+});
+process.on('uncaughtException', (err) => {
+  console.error('[uncaughtException]', err?.stack || err?.message || err);
+});
 
 const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS
   ? process.env.ALLOWED_ORIGINS.split(',').map(s => s.trim())
@@ -308,15 +320,23 @@ io.on('connection', (socket) => {
   socket.on('disconnect', () => console.log('Client disconnected:', socket.id));
 });
 
-// Verify Redis is reachable before accepting traffic
-const redis = await checkRedisConnection();
-if (!redis.ok) {
-  console.error(`\n❌  Cannot connect to Redis at ${redis.url}`);
-  console.error(`   ${redis.error}`);
-  console.error(`\n   If you have Redis running separately, set REDIS_URL in your environment.`);
-  console.error(`   To start a bundled Redis: docker compose --profile with-redis up -d\n`);
-  process.exit(1);
-}
+// Wait for Redis before accepting traffic. Redis is a hard dependency (the job queue),
+// but a transient outage must NOT permanently kill the server: exiting here left the app
+// dead until a manual restart even after Redis recovered. Retry indefinitely instead —
+// the server binds its HTTP port the moment Redis is reachable, and self-heals with no
+// human intervention if Redis flaps on the host.
+const redis = await waitForRedis({
+  intervalMs: 3000,
+  onWait: ({ attempt, url, error }) => {
+    if (attempt === 1) {
+      console.error(`\n⏳  Redis at ${url} not reachable — waiting for it to come up.`);
+      console.error(`   ${error}`);
+      console.error(`   The server will start automatically once Redis responds.\n`);
+    } else if (attempt % 10 === 0) {
+      console.error(`⏳  Still waiting for Redis at ${url} (attempt ${attempt})…`);
+    }
+  }
+});
 console.log(`Redis connected: ${redis.url}`);
 
 // A job marked 'active' in the DB only leaves that state via a completed/failed event.
