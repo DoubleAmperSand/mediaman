@@ -1,11 +1,11 @@
 # Deploy this file on each remote worker machine.
 #
 # Pre-requisites on the worker host:
-#   1. Install the NVIDIA Container Toolkit
+#   1. Install the NVIDIA Container Toolkit (GPU only)
 #      On Ubuntu: sudo apt-get install -y nvidia-container-toolkit && sudo systemctl restart docker
 #
-#   2. Mount the Unraid NFS share at /mnt/user:
-#        sudo mount -t nfs <server-ip>:/mnt/user /mnt/user
+#   2. Ensure your media share is accessible at the host path you map below.
+#      On Linux: sudo mount -t nfs <server-ip>:/mnt/user/Media /mnt/Media
 #
 # Configuration — create a .env file alongside this file:
 #
@@ -14,11 +14,11 @@
 #   WORKER_NAME=Nas
 #   HAS_GPU=true
 #   MAX_CONCURRENT=2
-#   WORKER_SECRET=your-secret-here      # from Settings → Security on the server
-#   WORKER_TEMP_DIR=/tmp/mediaman-work
+#   MEDIA_HOST_DIR=/mnt/user/Media    # host path mounted as /mnt/Media in the container
+#   TEMP_HOST_DIR=/mnt/cache/Temp     # host path mounted as /mnt/Temp in the container
 #
-# Setting these in .env means they survive image updates — the worker will
-# reconnect automatically even if the data volume is wiped.
+# These .env settings survive image updates — the worker reconnects automatically.
+# Pair the worker via the server UI (Workers page → Pair Worker) — no secret needed.
 #
 # First run:  docker compose -f docker-compose.worker.yml up -d
 # Update:     docker compose -f docker-compose.worker.yml pull && docker compose -f docker-compose.worker.yml up -d
@@ -28,9 +28,8 @@ services:
     image: ghcr.io/doubleampersand/mediaman-worker:latest
     container_name: Mediaman-Worker
     volumes:
-      - /mnt/user:/mnt/user:rw
-      - /mnt/user/Media:/Media:rw
-      - ${WORKER_TEMP_DIR:-/tmp/mediaman-work}:/tmp/mediaman-work:rw
+      - ${MEDIA_HOST_DIR:-/mnt/user/Media}:/mnt/Media:rw
+      - ${TEMP_HOST_DIR:-/mnt/Temp}:/mnt/Temp:rw
       - worker_data:/app/data
     environment:
       - SERVER_URL=${SERVER_URL:-}
@@ -38,8 +37,7 @@ services:
       - WORKER_NAME=${WORKER_NAME:-worker}
       - HAS_GPU=${HAS_GPU:-false}
       - MAX_CONCURRENT=${MAX_CONCURRENT:-2}
-      - WORKER_SECRET=${WORKER_SECRET:-}
-      - WORKER_TEMP_DIR=/tmp/mediaman-work
+      - WORKER_TEMP_DIR=/mnt/Temp
       - NVIDIA_DRIVER_CAPABILITIES=video,compute,utility
       - NVIDIA_VISIBLE_DEVICES=all
     deploy:

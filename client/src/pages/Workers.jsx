@@ -351,17 +351,23 @@ function UnraidInstructions() {
         </Step>
 
         <Step num={3} title="Add paths (volumes)">
-          <p className="text-text-muted text-xs mb-2">Click <strong className="text-text-secondary">Add another Path</strong> twice — one for config, one for media access. These paths survive container updates.</p>
-          <p className="text-text-muted text-xs font-medium text-text-secondary mb-1.5">Config (required — stores settings and pairing token):</p>
+          <p className="text-text-muted text-xs mb-2">Click <strong className="text-text-secondary">Add another Path</strong> for each of the three paths below.</p>
+          <p className="text-text-muted text-xs font-medium text-text-secondary mb-1.5">1 — Config (stores settings and pairing token, survives updates):</p>
           <div className="bg-surface-700/50 rounded-lg border border-border p-3 space-y-2 mb-3">
             <SettingRow label="Container Path" value="/app/data" />
             <SettingRow label="Host Path" value="/mnt/user/appdata/mediaman-worker" />
             <SettingRow label="Access Mode" value="Read/Write" />
           </div>
-          <p className="text-text-muted text-xs font-medium text-text-secondary mb-1.5">Media access (required — lets the worker read and write your files):</p>
+          <p className="text-text-muted text-xs font-medium text-text-secondary mb-1.5">2 — Media files (worker reads and writes your media here):</p>
+          <div className="bg-surface-700/50 rounded-lg border border-border p-3 space-y-2 mb-3">
+            <SettingRow label="Container Path" value="/mnt/Media" />
+            <SettingRow label="Host Path" value="/mnt/user/Media" note="your Unraid Media share" />
+            <SettingRow label="Access Mode" value="Read/Write" />
+          </div>
+          <p className="text-text-muted text-xs font-medium text-text-secondary mb-1.5">3 — Temp / scratch space (encode work files go here, use a fast disk):</p>
           <div className="bg-surface-700/50 rounded-lg border border-border p-3 space-y-2">
-            <SettingRow label="Container Path" value="/mnt/user" />
-            <SettingRow label="Host Path" value="/mnt/user" />
+            <SettingRow label="Container Path" value="/mnt/Temp" />
+            <SettingRow label="Host Path" value="/mnt/cache/Temp" note="cache drive recommended for speed" />
             <SettingRow label="Access Mode" value="Read/Write" />
           </div>
         </Step>
@@ -372,6 +378,7 @@ function UnraidInstructions() {
             <SettingRow label="WORKER_NAME" value="unraid-worker" note="Any name to identify this machine" />
             <SettingRow label="SERVER_URL" value="http://192.168.1.x:9050" note="Your MediaMan server address — required for pairing" />
             <SettingRow label="REDIS_URL" value="redis://192.168.1.x:6379" note="Your Redis address" />
+            <SettingRow label="WORKER_TEMP_DIR" value="/mnt/Temp" note="Must match the container path above" />
             <SettingRow label="HAS_GPU" value="false" note="Set to true if this machine has an NVIDIA GPU" />
             <SettingRow label="MAX_CONCURRENT" value="2" note="Increase for faster machines" />
           </div>
