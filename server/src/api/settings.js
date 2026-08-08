@@ -7,6 +7,7 @@ import { testConnection as testOllama, listModels } from '../lib/ollama.js';
 import { testPlexConnection } from '../lib/plex.js';
 import { testNotification } from '../lib/notifications.js';
 import { testArrConnection } from '../lib/arr.js';
+import { publishTransferLimit } from '../lib/transfer-lock.js';
 
 const execFileAsync = promisify(execFile);
 const router = Router();
@@ -17,7 +18,7 @@ const ALLOWED_KEYS = [
   'notif_telegram_token', 'notif_telegram_chat_id',
   'notif_on_encode_done', 'notif_on_encode_fail', 'notif_on_scan_done', 'notif_on_verify_fail', 'notif_on_job_fail',
   'perf_max_concurrent', 'perf_readrate', 'perf_quiet_enabled', 'perf_quiet_start', 'perf_quiet_end',
-  'perf_quiet_days', 'perf_encode_mode',
+  'perf_quiet_days', 'perf_encode_mode', 'perf_transfer_concurrency',
   'sched_scan_enabled', 'sched_scan_day', 'sched_scan_time',
   'sonarr_enabled', 'sonarr_url', 'sonarr_api_key', 'sonarr_poll_interval',
   'radarr_enabled', 'radarr_url', 'radarr_api_key', 'radarr_poll_interval',
@@ -49,6 +50,11 @@ router.put('/', (req, res) => {
     }
   });
   tx();
+  // Workers have no database, so the transfer limit is republished to Redis where the shared
+  // lock reads it. Fire-and-forget: a Redis hiccup must not fail a settings save.
+  if ('perf_transfer_concurrency' in updates) {
+    publishTransferLimit(updates.perf_transfer_concurrency).catch(() => {});
+  }
   res.json({ ok: true });
 });
 

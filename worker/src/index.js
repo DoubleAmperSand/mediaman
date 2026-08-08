@@ -44,6 +44,15 @@ let cfg = loadConfig();
     saveConfig(cfg);
   }
 }
+applyConfigToEnv();
+
+// The encode processor is shared code from the server and has no access to this worker's
+// config file — it reads these from the environment. Re-applied on every config change,
+// before the queue workers restart, and read lazily on the other side so changes take effect.
+function applyConfigToEnv() {
+  process.env.WORKER_ENCODE_MODE = cfg.encodeMode || 'auto';
+  if (cfg.redisUrl) process.env.REDIS_URL = cfg.redisUrl;
+}
 
 // Persist the worker ID across restarts so the server doesn't accumulate stale entries
 if (!cfg.workerId) {
@@ -310,7 +319,7 @@ function buildConfigUi() {
     .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
     .field:last-child { margin-bottom: 0; }
     label { font-size: 0.75rem; color: var(--muted); font-weight: 500; }
-    input[type=text], input[type=number] {
+    input[type=text], input[type=number], select {
       background: var(--surface2); border: 1px solid var(--border); border-radius: 8px;
       padding: 8px 12px; color: var(--text); font-size: 0.875rem; width: 100%;
       outline: none; transition: border-color 0.15s;
@@ -382,6 +391,19 @@ function buildConfigUi() {
       <div class="field">
         <label>Max Concurrent Jobs</label>
         <input type="number" id="maxConcurrent" min="1" max="16">
+      </div>
+      <div class="field" style="grid-column: span 2">
+        <label>Encode Mode</label>
+        <select id="encodeMode">
+          <option value="auto">Auto — copy to local scratch (default for remote workers)</option>
+          <option value="localcopy">Local copy — always copy to scratch, then encode</option>
+          <option value="inplace">In place — read/write storage directly</option>
+        </select>
+        <span style="font-size:0.7rem;color:var(--muted)">
+          Choose <b>In place</b> if this worker runs on the same machine as the media storage —
+          copying to scratch on that box doubles its disk I/O for no gain. Keep <b>Auto</b> for a
+          worker that reaches the media over the network.
+        </span>
       </div>
       <div class="field" style="grid-column: span 2">
         <label>Server Media Path <span style="color:var(--muted);font-weight:400">(path prefix used by the server — leave blank if paths match)</span></label>
@@ -461,7 +483,7 @@ function buildConfigUi() {
     // Track which fields the user has edited since the last save.
     // Polling will never overwrite a dirty field, so typing is always safe.
     const dirtyFields = new Set();
-    const CONFIG_FIELD_IDS = ['serverUrl','redisUrl','workerName','maxConcurrent','serverMediaPath','workerMediaPath'];
+    const CONFIG_FIELD_IDS = ['serverUrl','redisUrl','workerName','maxConcurrent','encodeMode','serverMediaPath','workerMediaPath'];
 
     // Attach input listeners once the DOM is ready (script is at end of body).
     CONFIG_FIELD_IDS.forEach(id => {
@@ -488,6 +510,7 @@ function buildConfigUi() {
         setField('redisUrl',        config.redisUrl        || '');
         setField('workerName',      config.workerName      || '');
         setField('maxConcurrent',   config.maxConcurrent   || 2);
+        setField('encodeMode',      config.encodeMode      || 'auto');
         setField('serverMediaPath', config.serverMediaPath || '');
         setField('workerMediaPath', config.workerMediaPath || '');
 
@@ -548,6 +571,7 @@ function buildConfigUi() {
         redisUrl:        document.getElementById('redisUrl').value.trim(),
         workerName:      document.getElementById('workerName').value.trim(),
         maxConcurrent:   parseInt(document.getElementById('maxConcurrent').value) || 2,
+        encodeMode:      document.getElementById('encodeMode').value,
         hasGpu:          document.getElementById('hasGpu').checked,
         serverMediaPath: document.getElementById('serverMediaPath').value.trim(),
         workerMediaPath: document.getElementById('workerMediaPath').value.trim()
@@ -663,7 +687,8 @@ function startConfigServer(state) {
   });
 
   app.post('/api/config', async (req, res) => {
-    const { serverUrl, redisUrl, workerName, maxConcurrent, hasGpu, serverMediaPath, workerMediaPath } = req.body;
+    const { serverUrl, redisUrl, workerName, maxConcurrent, hasGpu, encodeMode, serverMediaPath, workerMediaPath } = req.body;
+    if (['auto', 'localcopy', 'inplace'].includes(encodeMode)) cfg.encodeMode = encodeMode;
     if (typeof serverUrl       === 'string') cfg.serverUrl       = normalizeUrl(serverUrl, 'http');
     if (typeof redisUrl        === 'string') cfg.redisUrl        = normalizeUrl(redisUrl,  'redis');
     if (typeof workerName      === 'string') cfg.workerName      = workerName;
@@ -672,6 +697,7 @@ function startConfigServer(state) {
     if (typeof serverMediaPath === 'string') cfg.serverMediaPath = serverMediaPath;
     if (typeof workerMediaPath === 'string') cfg.workerMediaPath = workerMediaPath;
     saveConfig(cfg);
+    applyConfigToEnv();
     res.json({ ok: true });
     setTimeout(async () => {
       try { await restartWorkers(); } catch (_) {}
@@ -751,6 +777,7 @@ async function main() {
   console.log(`  Redis:   ${cfg.redisUrl}`);
   console.log(`  GPU:     ${cfg.hasGpu}`);
   console.log(`  MaxJobs: ${cfg.maxConcurrent}`);
+  console.log(`  Encode:  ${cfg.encodeMode || 'auto'}${cfg.encodeMode === 'inplace' ? ' (reads/writes storage directly)' : ''}`);
   console.log(`  Secret:  ${cfg.workerSecret ? 'configured' : 'none'}`);
 
   // Shared mutable state passed to config server

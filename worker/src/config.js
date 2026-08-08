@@ -12,6 +12,10 @@ const defaults = {
   serverMediaPath: process.env.SERVER_MEDIA_PATH || '',
   workerMediaPath: process.env.WORKER_MEDIA_PATH || '',
   maxConcurrent:   parseInt(process.env.MAX_CONCURRENT || '2'),
+  // auto | localcopy | inplace. 'auto' keeps the historical behaviour (remote workers copy
+  // locally). A worker running on the storage itself should be 'inplace' — copying a file to
+  // scratch on the same box doubles its disk I/O and buys nothing.
+  encodeMode:      process.env.ENCODE_MODE       || 'auto',
   hasGpu:          process.env.HAS_GPU           === 'true',
   controlPort:     parseInt(process.env.CONTROL_PORT   || '4000')
 };

@@ -9,6 +9,7 @@ export default function Performance() {
     perf_max_concurrent: '2',
     perf_encode_mode: 'inplace',
     perf_readrate: 'unlimited',
+    perf_transfer_concurrency: '1',
   });
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -104,6 +105,39 @@ export default function Performance() {
               <div className="flex justify-between text-text-muted text-xs">
                 <span>1 — gentlest</span>
                 <span>8 — fastest</span>
+              </div>
+            </div>
+
+            {/* NAS transfer concurrency */}
+            <div className={cn(
+              'bg-surface-900 rounded-xl border border-border p-4 space-y-3 transition-opacity',
+              isLocalCopy ? '' : 'opacity-40 pointer-events-none select-none'
+            )}>
+              <div>
+                <label className="text-text-secondary text-xs uppercase tracking-wider font-medium flex items-center gap-1.5">
+                  Concurrent NAS Transfers
+                  <Tooltip content="How many jobs may copy to or from storage at the same time. On a mechanical array, parallel transfers make the drive heads seek and total throughput drops — one stream at a time is usually fastest. Raise this only if your media lives on SSD/NVMe or a striped array. Encoding still runs at full concurrency; this limits only the copy phases.">
+                    <Info size={11} className="text-text-muted cursor-help" />
+                  </Tooltip>
+                </label>
+                <p className="text-text-muted text-xs mt-0.5">
+                  {isLocalCopy ? 'Applied immediately to new jobs — shared across all workers' : 'Only applies in Local Copy mode'}
+                </p>
+              </div>
+              <div className="flex items-center gap-3">
+                <input type="range" min="1" max="8"
+                  value={perfSettings.perf_transfer_concurrency}
+                  onChange={e => setPerfSettings(s => ({ ...s, perf_transfer_concurrency: e.target.value }))}
+                  disabled={!isLocalCopy}
+                  className="flex-1 accent-indigo-500"
+                />
+                <span className="text-text-primary font-semibold text-sm w-6 text-center">
+                  {perfSettings.perf_transfer_concurrency}
+                </span>
+              </div>
+              <div className="flex justify-between text-text-muted text-xs">
+                <span>1 — best for spinning disks</span>
+                <span>8 — SSD / NVMe</span>
               </div>
             </div>
 

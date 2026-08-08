@@ -3,6 +3,7 @@ import { constants, realpathSync } from 'fs';
 import { dirname, basename, extname, join } from 'path';
 import { encodeFile, verifyFile, checkNvencAvailable, getGpuCount } from '../lib/ffmpeg.js';
 import { notifyPlex } from '../lib/plex.js';
+import { acquireTransferSlot } from '../lib/transfer-lock.js';
 import db from '../db/index.js';
 
 const CODEC_EXT = { h265: '.mkv', av1: '.mkv', h264: '.mp4' };
@@ -28,6 +29,31 @@ function acquireGpu() {
 // When absent, the server checks the perf_encode_mode setting instead.
 const WORKER_TEMP_DIR = process.env.WORKER_TEMP_DIR || null;
 const SERVER_TEMP_BASE = '/tmp/mediaman-work';
+
+// These processors are loaded by the worker too, which ships without a usable database.
+// Reading a setting must therefore never throw — it just means "no opinion, use the default".
+function readSetting(key) {
+  try {
+    return db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value ?? null;
+  } catch (_) {
+    return null;
+  }
+}
+
+// Resolve local-copy vs in-place. Read lazily rather than at import time: the worker updates
+// WORKER_ENCODE_MODE in-process when its config changes and then restarts its queue workers,
+// and a module-level const would keep the value captured at first import.
+//
+// 'auto' preserves the historical behaviour — a remote worker copies locally (its scratch is
+// fast and local, and streaming over SMB for a whole encode seeks the array to death), while
+// the server honours the perf_encode_mode setting. A worker running *on* the storage should be
+// set to 'inplace': copying a file to a temp dir on the same box doubles its I/O for nothing.
+export function resolveEncodeMode() {
+  const mode = process.env.WORKER_ENCODE_MODE || 'auto';
+  if (mode === 'inplace' || mode === 'localcopy') return mode;
+  if (WORKER_TEMP_DIR) return 'localcopy';
+  return readSetting('perf_encode_mode') === 'localcopy' ? 'localcopy' : 'inplace';
+}
 
 // Check /proc/*/fd to see if any process has filePath open.
 async function isFileInUse(filePath) {
@@ -117,15 +143,11 @@ export default async function encodeProcessor(job) {
   const name      = basename(filePath, origExt);
   const encodeExt = container ? `.${container}` : (CODEC_EXT[codec] || origExt);
 
-  // Remote workers always use local copy (WORKER_TEMP_DIR env set).
-  // The server checks the DB setting; default is in-place.
-  const modeRow = WORKER_TEMP_DIR ? null : db.prepare("SELECT value FROM settings WHERE key = 'perf_encode_mode'").get();
-  const useLocalCopy = !!WORKER_TEMP_DIR || modeRow?.value === 'localcopy';
+  const useLocalCopy = resolveEncodeMode() === 'localcopy';
   const tempBase = WORKER_TEMP_DIR || SERVER_TEMP_BASE;
 
   // readrate only applies in in-place mode (in local-copy mode the heavy transfer is copyFile, not FFmpeg)
-  const readrateRow = useLocalCopy ? null : db.prepare("SELECT value FROM settings WHERE key = 'perf_readrate'").get();
-  const readrate = readrateRow?.value || 'unlimited';
+  const readrate = (useLocalCopy ? null : readSetting('perf_readrate')) || 'unlimited';
 
   try {
     if (useLocalCopy) {
@@ -150,8 +172,14 @@ async function encodeWithLocalCopy(job, { mediaId, filePath, codec, crf, preset,
 
   try {
     // Stage 1: Copy source from NAS to local (0 → 4%)
+    // Held only for the transfer itself — the encode below is local and must not occupy a slot.
     await job.updateProgress(1);
-    await copyFile(filePath, localInput);
+    const releaseIn = await acquireTransferSlot(`job ${job.id} copy-in`);
+    try {
+      await copyFile(filePath, localInput);
+    } finally {
+      await releaseIn();
+    }
     await job.updateProgress(4);
 
     // Stage 2: Encode locally (4 → 78%)
@@ -180,9 +208,15 @@ async function encodeWithLocalCopy(job, { mediaId, filePath, codec, crf, preset,
     await job.updateProgress(88);
 
     // Stage 4: Copy verified output back to NAS with a temp name (88 → 95%)
-    await copyFile(localOutput, nasTemp);
-    // Sanity check: ensure the NAS temp file was actually written and is non-zero
-    const nasTempStat = await stat(nasTemp);
+    const releaseOut = await acquireTransferSlot(`job ${job.id} copy-back`);
+    let nasTempStat;
+    try {
+      await copyFile(localOutput, nasTemp);
+      // Sanity check: ensure the NAS temp file was actually written and is non-zero
+      nasTempStat = await stat(nasTemp);
+    } finally {
+      await releaseOut();
+    }
     if (nasTempStat.size === 0) {
       throw new Error(`Encoded output was written to NAS but is empty — aborting swap. Original is untouched.`);
     }

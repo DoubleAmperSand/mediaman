@@ -32,6 +32,7 @@ import {
   createQueueWorker, checkRedisConnection, waitForRedis
 } from './jobs/queues.js';
 import { checkNvencAvailable, getGpuCount } from './lib/ffmpeg.js';
+import { publishTransferLimit } from './lib/transfer-lock.js';
 import { notify } from './lib/notifications.js';
 import { initScheduler } from './lib/scheduler.js';
 import { startDiscoveryBroadcast } from './lib/discovery.js';
@@ -294,6 +295,11 @@ try {
   // every card at once; an explicit perf_max_concurrent setting still overrides.
   const maxConcRow = db.prepare("SELECT value FROM settings WHERE key = 'perf_max_concurrent'").get();
   const encConcurrency = Math.max(1, parseInt(maxConcRow?.value || String(Math.max(2, getGpuCount()))));
+
+  // Republish the NAS transfer limit on every boot so workers (which have no database) still
+  // see it after a Redis flush, without waiting for someone to re-save settings.
+  const xferRow = db.prepare("SELECT value FROM settings WHERE key = 'perf_transfer_concurrency'").get();
+  await publishTransferLimit(xferRow?.value || 1);
 
   createQueueWorker('scan',             scanProcessor,          { concurrency: 1 });
   createQueueWorker('encode',           encodeProcessor,        { concurrency: encConcurrency });

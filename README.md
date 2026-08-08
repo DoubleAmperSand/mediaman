@@ -278,6 +278,7 @@ docker compose -f docker-compose.worker.yml up -d
 | `HAS_GPU` | `false` | Set `true` to enable NVENC hardware encoding |
 | `MAX_CONCURRENT` | `2` | Maximum simultaneous jobs |
 | `WORKER_TEMP_DIR` | `/tmp/mediaman-work` | Scratch space for encode intermediates |
+| `ENCODE_MODE` | `auto` | `auto`, `localcopy`, or `inplace`. Use `inplace` when the worker runs on the same machine as the media storage — copying to local scratch there doubles disk I/O for no benefit. Also settable in the worker Config UI. |
 | `CONTROL_PORT` | `4000` | Port for the worker Config UI |
 | `WORKER_SECRET` | *(empty)* | Must match the secret set in Settings → Security |
 

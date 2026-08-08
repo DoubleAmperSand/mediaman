@@ -114,7 +114,22 @@ All settings can be changed live through the browser UI at `http://worker-ip:400
 | `REDIS_URL` | *(auto-discover)* | Redis — e.g. `redis://192.168.1.100:6379` |
 | `WORKER_SECRET` | *(empty)* | Must match the secret set in MediaMan → Settings → Security |
 | `WORKER_TEMP_DIR` | `/tmp/mediaman-work` | Scratch space for encode intermediates |
+| `ENCODE_MODE` | `auto` | `auto`, `localcopy`, or `inplace` — see below. Also settable in the Config UI. |
 | `CONTROL_PORT` | `4000` | Port for the Config UI |
+
+### Encode mode
+
+A worker normally copies the source to local scratch, encodes it there, and copies the result
+back. That is the right choice when the media is reached over the network: streaming a whole
+encode over SMB keeps a mechanical array seeking for the entire job.
+
+Set `ENCODE_MODE=inplace` when the worker runs **on the same machine as the storage**. Copying
+a file to scratch on that box means reading and writing the same disks twice for no gain —
+in-place lets FFmpeg read and write the array directly, at the rate it actually encodes.
+
+Transfers in `localcopy` mode are throttled by the server's
+**Settings → Performance → Concurrent NAS Transfers** limit, which is shared across every
+worker.
 
 ### Auto-discovery
 
