@@ -3,7 +3,7 @@ import { Worker, Queue } from 'bullmq';
 import IORedis           from 'ioredis';
 import { v4 as uuidv4 } from 'uuid';
 import express           from 'express';
-import { existsSync }    from 'fs';
+import { existsSync, readdirSync } from 'fs';
 import { networkInterfaces } from 'os';
 import { dirname, resolve }  from 'path';
 import { fileURLToPath }     from 'url';
@@ -82,6 +82,21 @@ function translatePath(p) {
 function translateJobPaths(data) {
   if (!cfg.serverMediaPath || !cfg.workerMediaPath) return data;
   return Object.fromEntries(Object.entries(data).map(([k, v]) => [k, translatePath(v)]));
+}
+
+// Surfaced in /api/status so a broken mount or a wrong SERVER_MEDIA_PATH shows up in the
+// Config UI immediately, rather than only as a per-job "Source file not accessible" failure.
+function checkMediaPath() {
+  const { serverMediaPath: from, workerMediaPath: to } = cfg;
+  if (!to) return { ok: false, reason: 'Worker media path not set' };
+  if (!existsSync(to)) return { ok: false, reason: `${to} does not exist in this container` };
+
+  let readable = true;
+  try { readdirSync(to); } catch { readable = false; }
+  if (!readable) return { ok: false, reason: `${to} exists but is not readable` };
+
+  if (!from) return { ok: false, reason: 'Server media path not set — translation is disabled' };
+  return { ok: true, reason: `${from} → ${to}` };
 }
 
 // ── State ────────────────────────────────────────────────────────────────────
@@ -394,6 +409,9 @@ function buildConfigUi() {
       <div class="stat"><div class="stat-val" id="s-state">—</div><div class="stat-label">State</div></div>
       <div class="stat"><div class="stat-val" id="s-gpu">—</div><div class="stat-label">GPU</div></div>
     </div>
+    <div id="media-path-row" style="display:none;align-items:center;gap:8px;padding:8px 12px;border-radius:6px;margin-bottom:16px;font-size:0.8rem">
+      <span id="media-path-icon"></span><span id="media-path-text"></span>
+    </div>
     <h2>Queue Stats</h2>
     <div id="queue-stats"><div style="color:var(--muted);font-size:0.8rem">Loading…</div></div>
   </div>
@@ -441,6 +459,17 @@ function buildConfigUi() {
         document.getElementById('pair-form').style.display        = paired ? 'none' : 'block';
         const urlEl = document.getElementById('pair-server-url');
         if (urlEl) urlEl.textContent = config.serverUrl || '(not set — save Server URL first)';
+
+        const mp = status.mediaPath;
+        const mpRow = document.getElementById('media-path-row');
+        if (mp && mpRow) {
+          mpRow.style.display = 'flex';
+          mpRow.style.background = mp.ok ? 'rgba(63,185,80,0.1)'  : 'rgba(248,81,73,0.1)';
+          mpRow.style.border     = mp.ok ? '1px solid rgba(63,185,80,0.3)' : '1px solid rgba(248,81,73,0.3)';
+          document.getElementById('media-path-icon').textContent = mp.ok ? '✓' : '⚠';
+          document.getElementById('media-path-text').textContent =
+            (mp.ok ? 'Media path OK — ' : 'Media path problem — ') + mp.reason;
+        }
 
         const dot  = document.getElementById('status-dot');
         const text = document.getElementById('status-text');
@@ -584,7 +613,8 @@ function startConfigServer(state) {
       paused:      state.paused,
       activeJobs:  state.activeJobs.size,
       uptimeMs:    Date.now() - startedAt,
-      queues:      state.queueStats || []
+      queues:      state.queueStats || [],
+      mediaPath:   checkMediaPath()
     });
   });
 
@@ -624,6 +654,13 @@ function startConfigServer(state) {
       if (!r.ok) return res.status(400).json({ error: data.error || 'Pairing failed' });
       cfg.workerToken  = data.token;
       cfg.workerSecret = '';
+      // The server knows the prefix it stores in its library paths; adopt it unless the
+      // operator has already set one. Guessing this by hand is the usual cause of
+      // "Source file not accessible" — translation silently no-ops on a wrong prefix.
+      if (data.mediaRoot && !cfg.serverMediaPath) {
+        cfg.serverMediaPath = data.mediaRoot;
+        console.log(`[pair] adopted serverMediaPath=${data.mediaRoot} from server`);
+      }
       saveConfig(cfg);
       res.json({ ok: true });
       setTimeout(async () => {

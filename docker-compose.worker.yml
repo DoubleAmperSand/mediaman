@@ -16,8 +16,10 @@
 #   MAX_CONCURRENT=2
 #   MEDIA_HOST_DIR=/mnt/user/Media    # host path mounted as /mnt/Media in the container
 #   TEMP_HOST_DIR=/mnt/cache/Temp     # host path mounted as /mnt/Temp in the container
-#   SERVER_MEDIA_PATH=/mnt/user/Media # path prefix the server uses (for path translation)
-#   WORKER_MEDIA_PATH=/mnt/Media      # path prefix this worker uses (for path translation)
+#   SERVER_MEDIA_PATH=/Media          # prefix as stored in the SERVER's library paths, not the
+#                                     # host path — check Libraries in the server UI. Leave blank
+#                                     # and pairing will fill it in from the server automatically.
+#   WORKER_MEDIA_PATH=/mnt/Media      # where the same files are mounted in THIS container
 #
 # These .env settings survive image updates — the worker reconnects automatically.
 # Pair the worker via the server UI (Workers page → Pair Worker) — no secret needed.

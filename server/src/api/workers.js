@@ -5,6 +5,26 @@ import { requireAuth, requireWorkerAuth, requireWorkerSecret, generateWorkerToke
 
 const router = Router();
 
+// The longest path prefix shared by every library, e.g. ['/Media/TV', '/Media/Movies'] -> '/Media'.
+// Workers use this to translate server-side paths onto their own mount point. Returning it at
+// pair time means the operator never has to work out SERVER_MEDIA_PATH by hand — getting it
+// wrong silently disables translation and every job fails with "Source file not accessible".
+function serverMediaRoot() {
+  const paths = db.prepare('SELECT path FROM libraries').all().map(r => r.path).filter(Boolean);
+  if (!paths.length) return '';
+
+  const split = paths.map(p => p.split('/').filter(Boolean));
+  const common = [];
+  for (let i = 0; i < split[0].length; i++) {
+    const seg = split[0][i];
+    if (!split.every(parts => parts[i] === seg)) break;
+    common.push(seg);
+  }
+  // A single library yields its own directory; step up so the prefix is the media root.
+  if (paths.length === 1 && common.length > 1) common.pop();
+  return common.length ? '/' + common.join('/') : '';
+}
+
 router.get('/', requireAuth, (req, res) => {
   const workers = db.prepare('SELECT * FROM workers ORDER BY created_at DESC').all();
   const now = Date.now();
@@ -117,7 +137,7 @@ router.post('/pair', (req, res) => {
     db.prepare("INSERT INTO workers (id, name, token) VALUES (?, ?, ?)").run(workerId, workerName || workerId, token);
   }
 
-  res.json({ ok: true, token });
+  res.json({ ok: true, token, mediaRoot: serverMediaRoot() });
 });
 
 export default router;

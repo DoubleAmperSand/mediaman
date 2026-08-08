@@ -379,11 +379,19 @@ function UnraidInstructions() {
             <SettingRow label="SERVER_URL" value="http://192.168.1.x:9050" note="Your MediaMan server address — required for pairing" />
             <SettingRow label="REDIS_URL" value="redis://192.168.1.x:6379" note="Your Redis address" />
             <SettingRow label="WORKER_TEMP_DIR" value="/mnt/Temp" note="Must match the container path above" />
-            <SettingRow label="SERVER_MEDIA_PATH" value="/mnt/user/Media" note="Path prefix the server uses in its database" />
+            <SettingRow label="SERVER_MEDIA_PATH" value="/Media" note="Prefix as stored in the server's library paths — NOT the Unraid host path" />
             <SettingRow label="WORKER_MEDIA_PATH" value="/mnt/Media" note="How the same files are mounted on this worker" />
             <SettingRow label="HAS_GPU" value="false" note="Set to true if this machine has an NVIDIA GPU" />
             <SettingRow label="MAX_CONCURRENT" value="2" note="Increase for faster machines" />
           </div>
+          <Note>
+            <strong>SERVER_MEDIA_PATH</strong> must match the prefix the <em>server</em> stores in its
+            database, which is the container path the server mounts media at — check
+            Libraries in the server UI. If your libraries read <code className="text-indigo-300">/Media/Movies</code>,
+            the prefix is <code className="text-indigo-300">/Media</code>. Using the Unraid host path
+            (<code className="text-indigo-300">/mnt/user/Media</code>) here silently disables translation
+            and every job fails with "Source file not accessible".
+          </Note>
         </Step>
 
         <Step num={5} title="Enable GPU acceleration (optional)">
