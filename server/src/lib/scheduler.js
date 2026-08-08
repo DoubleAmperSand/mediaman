@@ -189,7 +189,7 @@ async function probeAndProcess(filePath) {
         crf:       23,
         useCuda:   getSetting('encode_cuda', 'true') === 'true',
         speed:     getSetting('encode_speed', 'medium'),
-        gpu:       getSetting('encode_gpu',   '0')
+        gpu:       getSetting('encode_gpu',   'auto')
       };
 
       const jobId  = `auto-encode-${row.id}-${Date.now()}`;

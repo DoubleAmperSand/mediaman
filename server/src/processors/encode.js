@@ -1,11 +1,28 @@
 import { rename, unlink, copyFile, mkdir, rm, readdir, readlink, access, stat } from 'fs/promises';
 import { constants, realpathSync } from 'fs';
 import { dirname, basename, extname, join } from 'path';
-import { encodeFile, verifyFile, checkNvencAvailable } from '../lib/ffmpeg.js';
+import { encodeFile, verifyFile, checkNvencAvailable, getGpuCount } from '../lib/ffmpeg.js';
 import { notifyPlex } from '../lib/plex.js';
 import db from '../db/index.js';
 
 const CODEC_EXT = { h265: '.mkv', av1: '.mkv', h264: '.mp4' };
+
+// ── GPU allocation across concurrent encodes ────────────────────────────────
+// Without this, every CUDA encode targets GPU 0 and a second card sits idle. Each in-flight
+// encode holds one slot on the least-loaded GPU and releases it when finished, so N parallel
+// encodes fan out across all detected cards. Least-loaded (not plain round-robin) keeps the
+// balance correct even when jobs finish at different times.
+const _gpuLoad = [];
+function acquireGpu() {
+  const n = getGpuCount();
+  if (n <= 0) return { index: null, release: () => {} };
+  while (_gpuLoad.length < n) _gpuLoad.push(0);
+  let best = 0;
+  for (let i = 1; i < n; i++) if (_gpuLoad[i] < _gpuLoad[best]) best = i;
+  _gpuLoad[best]++;
+  let released = false;
+  return { index: best, release: () => { if (!released) { released = true; _gpuLoad[best]--; } } };
+}
 
 // Remote workers set this env var to a fast local scratch path, e.g. /tmp/mediaman-work.
 // When absent, the server checks the perf_encode_mode setting instead.
@@ -85,6 +102,17 @@ export default async function encodeProcessor(job) {
     }
   }
 
+  // Pick which GPU this encode runs on. Default ('auto', unset, or empty) → least-loaded
+  // card so parallel encodes spread across every GPU; an explicit numeric setting pins to
+  // that specific card. The slot is released in the finally below, whatever the outcome.
+  let releaseGpu = () => {};
+  if (useCuda && (gpu == null || gpu === '' || gpu === 'auto')) {
+    const alloc = acquireGpu();
+    gpu = alloc.index;          // null when no GPU detected → let the driver choose
+    releaseGpu = alloc.release;
+    if (gpu != null) console.log(`[encode] job ${job.id} assigned to GPU ${gpu} (${getGpuCount()} detected)`);
+  }
+
   const origExt   = extname(filePath);
   const name      = basename(filePath, origExt);
   const encodeExt = container ? `.${container}` : (CODEC_EXT[codec] || origExt);
@@ -99,10 +127,14 @@ export default async function encodeProcessor(job) {
   const readrateRow = useLocalCopy ? null : db.prepare("SELECT value FROM settings WHERE key = 'perf_readrate'").get();
   const readrate = readrateRow?.value || 'unlimited';
 
-  if (useLocalCopy) {
-    return encodeWithLocalCopy(job, { mediaId, filePath, codec, crf, preset, speed, useCuda, gpu, name, encodeExt, tempBase, gpuFallback });
-  } else {
-    return encodeInPlace(job, { mediaId, filePath, codec, crf, preset, speed, useCuda, gpu, readrate, name, encodeExt, gpuFallback });
+  try {
+    if (useLocalCopy) {
+      return await encodeWithLocalCopy(job, { mediaId, filePath, codec, crf, preset, speed, useCuda, gpu, name, encodeExt, tempBase, gpuFallback });
+    } else {
+      return await encodeInPlace(job, { mediaId, filePath, codec, crf, preset, speed, useCuda, gpu, readrate, name, encodeExt, gpuFallback });
+    }
+  } finally {
+    releaseGpu();
   }
 }
 

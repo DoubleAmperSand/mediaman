@@ -31,7 +31,7 @@ import {
   audioPatchQueue, subtitleRemoveQueue, trackRemoveQueue, audioSyncQueue,
   createQueueWorker, checkRedisConnection, waitForRedis
 } from './jobs/queues.js';
-import { checkNvencAvailable } from './lib/ffmpeg.js';
+import { checkNvencAvailable, getGpuCount } from './lib/ffmpeg.js';
 import { notify } from './lib/notifications.js';
 import { initScheduler } from './lib/scheduler.js';
 import { startDiscoveryBroadcast } from './lib/discovery.js';
@@ -290,8 +290,10 @@ try {
   const { default: trackRemoveProcessor }    = await import('./processors/track-remove.js');
   const { default: audioSyncProcessor }      = await import('./processors/audio-sync.js');
 
+  // Default encode concurrency to the number of GPUs (min 2) so parallel encodes can use
+  // every card at once; an explicit perf_max_concurrent setting still overrides.
   const maxConcRow = db.prepare("SELECT value FROM settings WHERE key = 'perf_max_concurrent'").get();
-  const encConcurrency = Math.max(1, parseInt(maxConcRow?.value || '2'));
+  const encConcurrency = Math.max(1, parseInt(maxConcRow?.value || String(Math.max(2, getGpuCount()))));
 
   createQueueWorker('scan',             scanProcessor,          { concurrency: 1 });
   createQueueWorker('encode',           encodeProcessor,        { concurrency: encConcurrency });

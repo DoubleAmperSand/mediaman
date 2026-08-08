@@ -14,6 +14,21 @@ const BIN_DIR = '/workspace/bin';
 const FFMPEG  = process.env.FFMPEG_PATH  || (existsSync(`${BIN_DIR}/ffmpeg`)  ? `${BIN_DIR}/ffmpeg`  : 'ffmpeg');
 const FFPROBE = process.env.FFPROBE_PATH || (existsSync(`${BIN_DIR}/ffprobe`) ? `${BIN_DIR}/ffprobe` : 'ffprobe');
 
+// Count NVIDIA GPUs by device node (/dev/nvidia0, /dev/nvidia1, …). This deliberately does
+// NOT use nvidia-smi/NVML — that management layer frequently fails to initialise inside
+// containers (e.g. "NVML: Unknown Error") even when CUDA/NVENC encoding works fine, since
+// the encoder only needs the raw device index. Cached after first read.
+let _gpuCount = null;
+export function getGpuCount() {
+  if (_gpuCount !== null) return _gpuCount;
+  try {
+    _gpuCount = readdirSync('/dev').filter(n => /^nvidia\d+$/.test(n)).length;
+  } catch {
+    _gpuCount = 0;
+  }
+  return _gpuCount;
+}
+
 // Cached NVENC availability — probed once at first use
 let _nvencAvailable = null;
 export async function checkNvencAvailable() {
