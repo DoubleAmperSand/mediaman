@@ -4,14 +4,16 @@ import { dirname } from 'path';
 const CONFIG_PATH = process.env.CONFIG_PATH || '/app/data/worker-config.json';
 
 const defaults = {
-  serverUrl:     process.env.SERVER_URL     || '',
-  redisUrl:      process.env.REDIS_URL      || 'redis://localhost:6379',
-  workerName:    process.env.WORKER_NAME    || '',
-  workerSecret:  process.env.WORKER_SECRET  || '',
-  workerToken:   '',
-  maxConcurrent: parseInt(process.env.MAX_CONCURRENT || '2'),
-  hasGpu:        process.env.HAS_GPU        === 'true',
-  controlPort:   parseInt(process.env.CONTROL_PORT   || '4000')
+  serverUrl:       process.env.SERVER_URL        || '',
+  redisUrl:        process.env.REDIS_URL         || 'redis://localhost:6379',
+  workerName:      process.env.WORKER_NAME       || '',
+  workerSecret:    process.env.WORKER_SECRET     || '',
+  workerToken:     '',
+  serverMediaPath: process.env.SERVER_MEDIA_PATH || '',
+  workerMediaPath: process.env.WORKER_MEDIA_PATH || '',
+  maxConcurrent:   parseInt(process.env.MAX_CONCURRENT || '2'),
+  hasGpu:          process.env.HAS_GPU           === 'true',
+  controlPort:     parseInt(process.env.CONTROL_PORT   || '4000')
 };
 
 export function loadConfig() {

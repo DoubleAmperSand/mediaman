@@ -70,6 +70,20 @@ async function loadProcessors() {
   return processors;
 }
 
+// ── Path translation ─────────────────────────────────────────────────────────
+// When the server and worker mount media at different paths, translate job data
+// paths automatically so processors find files without any manual reconfiguration.
+function translatePath(p) {
+  if (!cfg.serverMediaPath || !cfg.workerMediaPath || typeof p !== 'string') return p;
+  if (p.startsWith(cfg.serverMediaPath)) return cfg.workerMediaPath + p.slice(cfg.serverMediaPath.length);
+  return p;
+}
+
+function translateJobPaths(data) {
+  if (!cfg.serverMediaPath || !cfg.workerMediaPath) return data;
+  return Object.fromEntries(Object.entries(data).map(([k, v]) => [k, translatePath(v)]));
+}
+
 // ── State ────────────────────────────────────────────────────────────────────
 let connection     = null;
 let bullWorkers    = [];
@@ -163,6 +177,7 @@ async function startWorkers(processors) {
 
     const w = new Worker(name, async (job) => {
       activeJobs.add(job.id);
+      job.data = translateJobPaths(job.data);
       try {
         return await proc(job);
       } finally {
@@ -313,6 +328,14 @@ function buildConfigUi() {
         <label>Max Concurrent Jobs</label>
         <input type="number" id="maxConcurrent" min="1" max="16">
       </div>
+      <div class="field" style="grid-column: span 2">
+        <label>Server Media Path <span style="color:var(--muted);font-weight:400">(path prefix used by the server — leave blank if paths match)</span></label>
+        <input type="text" id="serverMediaPath" placeholder="/mnt/user/Media">
+      </div>
+      <div class="field" style="grid-column: span 2">
+        <label>Worker Media Path <span style="color:var(--muted);font-weight:400">(how the same files are mounted on this worker)</span></label>
+        <input type="text" id="workerMediaPath" placeholder="/mnt/Media">
+      </div>
     </div>
     <div class="toggle-row" style="margin-top:14px">
       <div>
@@ -383,10 +406,12 @@ function buildConfigUi() {
         document.getElementById('worker-id').textContent = status.workerId;
         const active = document.activeElement;
         function setIfUnfocused(id, val) { if (document.getElementById(id) !== active) document.getElementById(id).value = val; }
-        setIfUnfocused('serverUrl', config.serverUrl || '');
-        setIfUnfocused('redisUrl', config.redisUrl || '');
-        setIfUnfocused('workerName', config.workerName || '');
-        setIfUnfocused('maxConcurrent', config.maxConcurrent || 2);
+        setIfUnfocused('serverUrl',       config.serverUrl       || '');
+        setIfUnfocused('redisUrl',        config.redisUrl        || '');
+        setIfUnfocused('workerName',      config.workerName      || '');
+        setIfUnfocused('maxConcurrent',   config.maxConcurrent   || 2);
+        setIfUnfocused('serverMediaPath', config.serverMediaPath || '');
+        setIfUnfocused('workerMediaPath', config.workerMediaPath || '');
         if (document.getElementById('hasGpu') !== active) document.getElementById('hasGpu').checked = !!config.hasGpu;
         const paired = !!config.isPaired;
         document.getElementById('pair-status-row').style.display = paired ? 'flex' : 'none';
@@ -426,11 +451,13 @@ function buildConfigUi() {
 
     async function saveConfig() {
       const body = {
-        serverUrl:     document.getElementById('serverUrl').value.trim(),
-        redisUrl:      document.getElementById('redisUrl').value.trim(),
-        workerName:    document.getElementById('workerName').value.trim(),
-        maxConcurrent: parseInt(document.getElementById('maxConcurrent').value) || 2,
-        hasGpu:        document.getElementById('hasGpu').checked
+        serverUrl:       document.getElementById('serverUrl').value.trim(),
+        redisUrl:        document.getElementById('redisUrl').value.trim(),
+        workerName:      document.getElementById('workerName').value.trim(),
+        maxConcurrent:   parseInt(document.getElementById('maxConcurrent').value) || 2,
+        hasGpu:          document.getElementById('hasGpu').checked,
+        serverMediaPath: document.getElementById('serverMediaPath').value.trim(),
+        workerMediaPath: document.getElementById('workerMediaPath').value.trim()
       };
       try {
         const r = await fetch('/api/config', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
@@ -530,12 +557,14 @@ function startConfigServer(state) {
   });
 
   app.post('/api/config', async (req, res) => {
-    const { serverUrl, redisUrl, workerName, maxConcurrent, hasGpu } = req.body;
-    cfg.serverUrl     = serverUrl     || cfg.serverUrl;
-    cfg.redisUrl      = redisUrl      || cfg.redisUrl;
-    cfg.workerName    = workerName    || cfg.workerName;
-    cfg.maxConcurrent = maxConcurrent || cfg.maxConcurrent;
-    cfg.hasGpu        = !!hasGpu;
+    const { serverUrl, redisUrl, workerName, maxConcurrent, hasGpu, serverMediaPath, workerMediaPath } = req.body;
+    cfg.serverUrl       = serverUrl       || cfg.serverUrl;
+    cfg.redisUrl        = redisUrl        || cfg.redisUrl;
+    cfg.workerName      = workerName      || cfg.workerName;
+    cfg.maxConcurrent   = maxConcurrent   || cfg.maxConcurrent;
+    cfg.hasGpu          = !!hasGpu;
+    cfg.serverMediaPath = serverMediaPath ?? cfg.serverMediaPath;
+    cfg.workerMediaPath = workerMediaPath ?? cfg.workerMediaPath;
     saveConfig(cfg);
     res.json({ ok: true });
     setTimeout(async () => {

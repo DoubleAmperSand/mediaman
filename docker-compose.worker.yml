@@ -16,6 +16,8 @@
 #   MAX_CONCURRENT=2
 #   MEDIA_HOST_DIR=/mnt/user/Media    # host path mounted as /mnt/Media in the container
 #   TEMP_HOST_DIR=/mnt/cache/Temp     # host path mounted as /mnt/Temp in the container
+#   SERVER_MEDIA_PATH=/mnt/user/Media # path prefix the server uses (for path translation)
+#   WORKER_MEDIA_PATH=/mnt/Media      # path prefix this worker uses (for path translation)
 #
 # These .env settings survive image updates — the worker reconnects automatically.
 # Pair the worker via the server UI (Workers page → Pair Worker) — no secret needed.
@@ -38,6 +40,8 @@ services:
       - HAS_GPU=${HAS_GPU:-false}
       - MAX_CONCURRENT=${MAX_CONCURRENT:-2}
       - WORKER_TEMP_DIR=/mnt/Temp
+      - SERVER_MEDIA_PATH=${SERVER_MEDIA_PATH:-}
+      - WORKER_MEDIA_PATH=${WORKER_MEDIA_PATH:-}
       - NVIDIA_DRIVER_CAPABILITIES=video,compute,utility
       - NVIDIA_VISIBLE_DEVICES=all
     deploy:

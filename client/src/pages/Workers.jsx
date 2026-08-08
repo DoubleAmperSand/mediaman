@@ -379,6 +379,8 @@ function UnraidInstructions() {
             <SettingRow label="SERVER_URL" value="http://192.168.1.x:9050" note="Your MediaMan server address — required for pairing" />
             <SettingRow label="REDIS_URL" value="redis://192.168.1.x:6379" note="Your Redis address" />
             <SettingRow label="WORKER_TEMP_DIR" value="/mnt/Temp" note="Must match the container path above" />
+            <SettingRow label="SERVER_MEDIA_PATH" value="/mnt/user/Media" note="Path prefix the server uses in its database" />
+            <SettingRow label="WORKER_MEDIA_PATH" value="/mnt/Media" note="How the same files are mounted on this worker" />
             <SettingRow label="HAS_GPU" value="false" note="Set to true if this machine has an NVIDIA GPU" />
             <SettingRow label="MAX_CONCURRENT" value="2" note="Increase for faster machines" />
           </div>
