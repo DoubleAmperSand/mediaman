@@ -2,7 +2,7 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import {
   Clock, CheckCircle2, XCircle, Loader2, ListOrdered,
   Cpu, ScanLine, Volume2, Subtitles, Film, Trash2, RefreshCw, Globe, Wrench, Flame, RotateCcw,
-  GitMerge, ChevronDown, ChevronRight
+  GitMerge, ChevronDown, ChevronRight, Server
 } from 'lucide-react';
 import { jobs as jobsApi, automation as automationApi } from '../lib/api.js';
 import { formatBytes, timeAgo, cn } from '../lib/utils.js';
@@ -100,17 +100,31 @@ export default function Jobs() {
       setJobs(prev => prev.map(j => j.id === jobId ? { ...j, status: 'failed', error, _eta: null } : j));
       fetchWorkflowRuns();
     }
+    // Arrives just after job:active — attribution needs a Redis read, so it lands separately.
+    function onWorker({ jobId, workerLabel }) {
+      setJobs(prev => prev.map(j => j.id === jobId ? { ...j, worker_label: workerLabel } : j));
+    }
+    // The server found this job's processing node had died and put it back in the queue.
+    function onRequeued({ jobId }) {
+      setJobs(prev => prev.map(j =>
+        j.id === jobId ? { ...j, status: 'pending', progress: 0, _eta: null, worker_label: null } : j
+      ));
+    }
 
     socket.on('job:active',    onActive);
     socket.on('job:progress',  onProgress);
     socket.on('job:completed', onCompleted);
     socket.on('job:failed',    onFailed);
+    socket.on('job:worker',    onWorker);
+    socket.on('job:requeued',  onRequeued);
 
     return () => {
       socket.off('job:active',    onActive);
       socket.off('job:progress',  onProgress);
       socket.off('job:completed', onCompleted);
       socket.off('job:failed',    onFailed);
+      socket.off('job:worker',    onWorker);
+      socket.off('job:requeued',  onRequeued);
     };
   }, [tab, fetchJobs, fetchWorkflowRuns]);
 
@@ -330,6 +344,22 @@ function JobCard({ job, onCancel, onRetry, compact }) {
   const fileName  = filePath.split('/').pop() || job.id.slice(0, 16);
   const canCancel = ['pending', 'active', 'failed'].includes(job.status) && job.status !== 'completed';
 
+  // Only meaningful once a node has picked the job up; pending jobs aren't assigned yet.
+  const workerBadge = job.worker_label ? (
+    <span
+      className={cn(
+        'flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-medium',
+        job.worker_label === 'Server'
+          ? 'bg-surface-700 text-text-muted'
+          : 'bg-cyan-500/20 text-cyan-300'
+      )}
+      title={`Processed by ${job.worker_label}`}
+    >
+      {job.worker_label === 'Server' ? <Server size={10} /> : <Cpu size={10} />}
+      {job.worker_label}
+    </span>
+  ) : null;
+
   const gpuBadge = job.type === 'encode' ? (
     job.result?.gpuFallback
       ? <span className="px-1.5 py-0.5 rounded text-xs font-medium bg-amber-500/20 text-amber-300">CPU Fallback</span>
@@ -354,6 +384,7 @@ function JobCard({ job, onCancel, onRetry, compact }) {
               <span className="text-text-muted text-xs">→ {job.data.codec.toUpperCase()}</span>
             )}
             {gpuBadge}
+            {workerBadge}
             <span className="text-text-muted text-xs ml-auto whitespace-nowrap">{timeAgo(job.created_at)}</span>
           </div>
 

@@ -5,6 +5,7 @@ import { v4 as uuidv4 } from 'uuid';
 import db from '../db/index.js';
 import { encodeQueue, verifyQueue, scanQueue, audioRemoveQueue, subtitleExtQueue, foreignScanQueue, subtitleBurnQueue, subtitleRemoveQueue, trackRemoveQueue, audioSyncQueue, getQueueStats } from '../jobs/queues.js';
 import { activeEncodes } from '../lib/ffmpeg.js';
+import { workerLabel } from '../lib/worker-label.js';
 
 const router = Router();
 
@@ -29,7 +30,12 @@ router.get('/', (req, res) => {
   res.json({
     total,
     page: parseInt(page),
-    data: jobs.map(j => ({ ...j, data: JSON.parse(j.data || '{}'), result: j.result ? JSON.parse(j.result) : null }))
+    data: jobs.map(j => ({
+      ...j,
+      data: JSON.parse(j.data || '{}'),
+      result: j.result ? JSON.parse(j.result) : null,
+      worker_label: workerLabel(j.worker_id)
+    }))
   });
 });
 
@@ -45,7 +51,12 @@ router.get('/queue-stats', async (req, res) => {
 router.get('/:id', (req, res) => {
   const job = db.prepare('SELECT * FROM jobs WHERE id = ?').get(req.params.id);
   if (!job) return res.status(404).json({ error: 'Not found' });
-  res.json({ ...job, data: JSON.parse(job.data || '{}'), result: job.result ? JSON.parse(job.result) : null });
+  res.json({
+    ...job,
+    data: JSON.parse(job.data || '{}'),
+    result: job.result ? JSON.parse(job.result) : null,
+    worker_label: workerLabel(job.worker_id)
+  });
 });
 
 router.post('/:id/retry', async (req, res) => {

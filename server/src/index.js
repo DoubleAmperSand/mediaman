@@ -26,6 +26,9 @@ import {
   scanEvents, encodeEvents, verifyEvents, audioRemoveEvents,
   subtitleExtEvents, foreignScanEvents, subtitleBurnEvents,
   audioPatchEvents, subtitleRemoveEvents, trackRemoveEvents, audioSyncEvents,
+  scanQueue, encodeQueue, verifyQueue, audioRemoveQueue,
+  subtitleExtQueue, foreignScanQueue, subtitleBurnQueue,
+  audioPatchQueue, subtitleRemoveQueue, trackRemoveQueue, audioSyncQueue,
   createQueueWorker, checkRedisConnection
 } from './jobs/queues.js';
 import { checkNvencAvailable } from './lib/ffmpeg.js';
@@ -33,6 +36,7 @@ import { notify } from './lib/notifications.js';
 import { initScheduler } from './lib/scheduler.js';
 import { startDiscoveryBroadcast } from './lib/discovery.js';
 import { advanceWorkflowOnJobComplete, failWorkflowOnJobFailed } from './lib/workflow-engine.js';
+import { workerLabel } from './lib/worker-label.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3001;
@@ -175,6 +179,29 @@ if (existsSync(publicDir)) {
   });
 }
 
+const QUEUE_BY_TYPE = {
+  'scan': scanQueue, 'encode': encodeQueue, 'verify': verifyQueue,
+  'audio-remove': audioRemoveQueue, 'subtitle-extract': subtitleExtQueue,
+  'foreign-scan': foreignScanQueue, 'subtitle-burn': subtitleBurnQueue,
+  'audio-patch': audioPatchQueue, 'subtitle-remove': subtitleRemoveQueue,
+  'track-remove': trackRemoveQueue, 'audio-sync': audioSyncQueue,
+};
+
+// Which node picked the job up. BullMQ writes the processing Worker's opts.name to the
+// job hash as `pb`; we read it straight from the hash rather than materialising the whole
+// Job, since this runs on every job start. Returns null if the field is absent (a worker
+// running an older image that doesn't set a name).
+async function resolveProcessedBy(type, jobId) {
+  const queue = QUEUE_BY_TYPE[type];
+  if (!queue) return null;
+  try {
+    const client = await queue.client;
+    return await client.hget(queue.toKey(jobId), 'pb');
+  } catch {
+    return null;
+  }
+}
+
 // BullMQ → Socket.io bridge
 function bridgeQueueEvents(events, type) {
   events.on('progress', ({ jobId, data }) => {
@@ -216,6 +243,12 @@ function bridgeQueueEvents(events, type) {
   events.on('active', ({ jobId }) => {
     db.prepare(`UPDATE jobs SET status = 'active', updated_at = CURRENT_TIMESTAMP WHERE id = ?`).run(jobId);
     io.emit('job:active', { jobId, type });
+
+    resolveProcessedBy(type, jobId).then(workerId => {
+      if (!workerId) return;
+      db.prepare('UPDATE jobs SET worker_id = ? WHERE id = ?').run(workerId, jobId);
+      io.emit('job:worker', { jobId, type, workerId, workerLabel: workerLabel(workerId) });
+    }).catch(() => {});
   });
 }
 
@@ -285,6 +318,68 @@ if (!redis.ok) {
   process.exit(1);
 }
 console.log(`Redis connected: ${redis.url}`);
+
+// A job marked 'active' in the DB only leaves that state via a completed/failed event.
+// If the processing node dies mid-job — a server restart, a worker container update — no
+// terminal event ever fires and the row stays 'active' forever, inflating the running
+// count in the UI. Redis is the source of truth for what is genuinely in flight, so
+// reconcile against it once at startup. Anything BullMQ still has queued goes back to
+// pending (it will be retried); anything it has dropped entirely is marked failed.
+async function reconcileStaleActiveJobs() {
+  // Only consider rows that haven't been touched recently. A genuinely running job
+  // refreshes updated_at on every progress event, so this window keeps the sweep from
+  // racing a job that has just been picked up but hasn't reported progress yet.
+  const stale = db.prepare(
+    "SELECT id, type FROM jobs WHERE status = 'active' AND updated_at < datetime('now', '-2 minutes')"
+  ).all();
+  if (!stale.length) return;
+
+  const live = new Set();
+  for (const [type, queue] of Object.entries(QUEUE_BY_TYPE)) {
+    try {
+      const client = await queue.client;
+      const ids = await client.lrange(queue.toKey('active'), 0, -1);
+      ids.forEach(id => live.add(id));
+    } catch (e) {
+      // Can't read this queue — skip it rather than wrongly failing its jobs.
+      console.warn(`[reconcile] could not read ${type} active list:`, e.message);
+      stale.forEach(j => { if (j.type === type) live.add(j.id); });
+    }
+  }
+
+  let requeued = 0, failed = 0;
+  for (const job of stale) {
+    if (live.has(job.id)) continue;
+    const queue = QUEUE_BY_TYPE[job.type];
+    let stillQueued = false;
+    try {
+      stillQueued = queue ? !!(await queue.getJob(job.id)) : false;
+    } catch {}
+
+    if (stillQueued) {
+      db.prepare("UPDATE jobs SET status = 'pending', updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(job.id);
+      io.emit('job:requeued', { jobId: job.id, type: job.type });
+      requeued++;
+    } else {
+      const error = 'Processing node stopped before the job finished';
+      db.prepare(
+        "UPDATE jobs SET status = 'failed', error = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+      ).run(error, job.id);
+      io.emit('job:failed', { jobId: job.id, type: job.type, error });
+      failed++;
+    }
+  }
+
+  if (requeued || failed) {
+    console.log(`[reconcile] stale active jobs cleaned up — ${requeued} back to pending, ${failed} marked failed`);
+  }
+}
+
+await reconcileStaleActiveJobs().catch(e => console.warn('[reconcile]', e.message));
+// Keep sweeping: a node can die at any point, not just while the server is down.
+setInterval(() => {
+  reconcileStaleActiveJobs().catch(e => console.warn('[reconcile]', e.message));
+}, 60_000).unref();
 
 httpServer.listen(PORT, () => {
   console.log(`MediaMan server running on http://localhost:${PORT}`);

@@ -41,10 +41,17 @@ export const subtitleRemoveEvents    = new QueueEvents('subtitle-remove', { conn
 export const trackRemoveEvents       = new QueueEvents('track-remove',    { connection });
 export const audioSyncEvents         = new QueueEvents('audio-sync',       { connection });
 
+// BullMQ records opts.name on the job hash as `processedBy`, which is how a job is
+// attributed back to the node that ran it. Without a name the field is never written,
+// so every job looks anonymous. 'server' marks the built-in processor; remote workers
+// pass their own worker id.
+export const SERVER_WORKER_NAME = 'server';
+
 export function createQueueWorker(queueName, processor, options = {}) {
   return new Worker(queueName, processor, {
     connection: new IORedis(redisUrl, { maxRetriesPerRequest: null }),
     concurrency: options.concurrency || 2,
+    name: SERVER_WORKER_NAME,
     ...options
   });
 }

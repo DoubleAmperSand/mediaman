@@ -187,7 +187,11 @@ async function startWorkers(processors) {
     const opts = {
       connection: makeConnection(),
       concurrency,
-      autorun: !paused
+      autorun: !paused,
+      // BullMQ stores this as the job's `processedBy`, letting the server attribute
+      // each job back to this node. Use the stable worker id, not the display name,
+      // so renaming the worker doesn't orphan in-flight attribution.
+      name: WORKER_ID
     };
 
     const w = new Worker(name, async (job) => {
