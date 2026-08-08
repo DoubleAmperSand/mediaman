@@ -14,7 +14,36 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const startedAt = Date.now();
 
 // ── Config ────────────────────────────────────────────────────────────────────
+
+// Typing "http://192.168.1.36/:9050" (a stray slash before the port) is an easy slip in the
+// config UI and produces two confusing failures rather than an obvious one:
+//   - Server URL: fetch targets "http://host/:9050/api/..." → registration silently never succeeds.
+//   - Redis URL:  ioredis reads the host as default-port and the "/:6379" path as the db index,
+//                 so it issues SELECT :6379 and Redis answers
+//                 "ERR value is not an integer or out of range" on every connect.
+// Normalise on both save and load so an already-broken config repairs itself on restart.
+function normalizeUrl(raw, defaultScheme) {
+  if (typeof raw !== 'string') return raw;
+  let s = raw.trim();
+  if (!s) return '';
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) s = `${defaultScheme}://${s}`;
+  s = s.replace(/\/+(?=:\d)/, '');   // host/:6379 → host:6379
+  s = s.replace(/\/+$/, '');         // drop trailing slashes
+  try { new URL(s); } catch { return raw.trim(); }  // keep the original if still unparseable
+  return s;
+}
+
 let cfg = loadConfig();
+{
+  const server = normalizeUrl(cfg.serverUrl, 'http');
+  const redis  = normalizeUrl(cfg.redisUrl,  'redis');
+  if (server !== cfg.serverUrl || redis !== cfg.redisUrl) {
+    console.warn(`[config] repaired malformed URL(s): serverUrl ${cfg.serverUrl} → ${server}, redisUrl ${cfg.redisUrl} → ${redis}`);
+    cfg.serverUrl = server;
+    cfg.redisUrl  = redis;
+    saveConfig(cfg);
+  }
+}
 
 // Persist the worker ID across restarts so the server doesn't accumulate stale entries
 if (!cfg.workerId) {
@@ -635,8 +664,8 @@ function startConfigServer(state) {
 
   app.post('/api/config', async (req, res) => {
     const { serverUrl, redisUrl, workerName, maxConcurrent, hasGpu, serverMediaPath, workerMediaPath } = req.body;
-    if (typeof serverUrl       === 'string') cfg.serverUrl       = serverUrl;
-    if (typeof redisUrl        === 'string') cfg.redisUrl        = redisUrl;
+    if (typeof serverUrl       === 'string') cfg.serverUrl       = normalizeUrl(serverUrl, 'http');
+    if (typeof redisUrl        === 'string') cfg.redisUrl        = normalizeUrl(redisUrl,  'redis');
     if (typeof workerName      === 'string') cfg.workerName      = workerName;
     if (typeof maxConcurrent   === 'number' && maxConcurrent > 0) cfg.maxConcurrent = maxConcurrent;
     if (typeof hasGpu          === 'boolean') cfg.hasGpu         = hasGpu;
