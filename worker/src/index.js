@@ -365,11 +365,14 @@ function buildConfigUi() {
       <button class="btn btn-secondary" style="padding:4px 10px;font-size:0.75rem" onclick="unpair()">Unpair</button>
     </div>
     <div id="pair-form">
-      <p style="font-size:0.8rem;color:var(--muted);margin-bottom:14px">Generate a pairing code in the MediaMan server UI (Workers page → Pair Worker), then enter it below. Make sure the Server URL above is saved first.</p>
+      <p style="font-size:0.8rem;color:var(--muted);margin-bottom:10px">Generate a pairing code in the MediaMan server UI (Workers page → Pair Worker), then enter it below. Make sure the Server URL above is saved first.</p>
+      <div id="pair-server-hint" style="font-size:0.75rem;color:var(--muted);margin-bottom:14px;padding:6px 10px;background:rgba(255,255,255,0.04);border-radius:6px;border:1px solid var(--border)">
+        Pairing with: <span id="pair-server-url" style="color:var(--accent);font-family:monospace">—</span>
+      </div>
       <div style="display:flex;gap:8px;align-items:flex-end">
         <div class="field" style="flex:1;margin-bottom:0">
           <label>6-Digit Pairing Code</label>
-          <input type="text" id="pairCode" placeholder="123456" maxlength="6" style="letter-spacing:0.3em;font-size:1.1rem;text-align:center">
+          <input type="text" id="pairCode" placeholder="123456" maxlength="9" inputmode="numeric" oninput="this.value=this.value.replace(/\D/g,'')" style="letter-spacing:0.3em;font-size:1.1rem;text-align:center">
         </div>
         <button class="btn btn-primary" onclick="doPair()" style="flex-shrink:0">Pair</button>
       </div>
@@ -436,6 +439,8 @@ function buildConfigUi() {
         const paired = !!config.isPaired;
         document.getElementById('pair-status-row').style.display = paired ? 'flex' : 'none';
         document.getElementById('pair-form').style.display        = paired ? 'none' : 'block';
+        const urlEl = document.getElementById('pair-server-url');
+        if (urlEl) urlEl.textContent = config.serverUrl || '(not set — save Server URL first)';
 
         const dot  = document.getElementById('status-dot');
         const text = document.getElementById('status-text');
@@ -493,8 +498,10 @@ function buildConfigUi() {
     }
 
     async function doPair() {
-      const code = document.getElementById('pairCode').value.trim();
-      if (code.length !== 6 || !/^\d+$/.test(code)) { toast('Enter the 6-digit code from the server UI'); return; }
+      const code = document.getElementById('pairCode').value.replace(/\D/g, '');
+      if (code.length !== 6) { toast('Enter the 6-digit code shown in the server UI'); return; }
+      const btn = document.querySelector('#pair-form .btn-primary');
+      if (btn) { btn.disabled = true; btn.textContent = 'Pairing…'; }
       try {
         const r = await fetch('/api/pair', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ code }) });
         const d = await r.json();
@@ -506,6 +513,9 @@ function buildConfigUi() {
           toast('Pairing failed: ' + (d.error || 'unknown'));
         }
       } catch (e) { toast('Pairing failed: ' + e.message); }
+      finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Pair'; }
+      }
     }
 
     async function unpair() {

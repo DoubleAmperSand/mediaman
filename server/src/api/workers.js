@@ -92,10 +92,10 @@ router.delete('/:id', requireAuth, (req, res) => {
 // ── Pairing code system ───────────────────────────────────────────────────────
 
 router.post('/pairing-code', requireAuth, (req, res) => {
-  db.prepare("DELETE FROM pairing_codes WHERE expires_at < CURRENT_TIMESTAMP").run();
+  db.prepare("DELETE FROM pairing_codes WHERE expires_at < datetime('now')").run();
   const code      = String(Math.floor(100000 + Math.random() * 900000));
   const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-  db.prepare("INSERT OR REPLACE INTO pairing_codes (code, expires_at, used) VALUES (?, ?, 0)").run(code, expiresAt);
+  db.prepare("INSERT OR REPLACE INTO pairing_codes (code, expires_at, used) VALUES (?, datetime('now', '+10 minutes'), 0)").run(code);
   res.json({ ok: true, code, expiresAt });
 });
 
@@ -104,7 +104,7 @@ router.post('/pair', (req, res) => {
   if (!code || !workerId) return res.status(400).json({ error: 'code and workerId required' });
 
   const row = db.prepare(
-    "SELECT * FROM pairing_codes WHERE code = ? AND used = 0 AND expires_at > CURRENT_TIMESTAMP"
+    "SELECT * FROM pairing_codes WHERE code = ? AND used = 0 AND expires_at > datetime('now')"
   ).get(code);
   if (!row) return res.status(400).json({ error: 'Invalid or expired pairing code' });
 
