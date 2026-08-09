@@ -1,3 +1,4 @@
+import { basename } from 'path';
 import { probeFile } from './ffmpeg.js';
 import db from '../db/index.js';
 
@@ -16,9 +17,14 @@ export async function refreshMediaRow(mediaId, filePath) {
   if (!mediaId) return null;
   try {
     const info = await probeFile(filePath);
+    // The path can move when a job changes container (an .mp4 re-encoded to H265 becomes
+    // .mkv), so the row follows the file. `path` is UNIQUE: clear any other row already
+    // claiming it, which can only be a leftover from a file that no longer exists.
+    db.prepare('DELETE FROM media_files WHERE path = ? AND id != ?').run(filePath, mediaId);
     db.prepare(`
       UPDATE media_files
-      SET size = ?, duration = ?, video_codec = ?, width = ?, height = ?,
+      SET path = ?, filename = ?,
+          size = ?, duration = ?, video_codec = ?, width = ?, height = ?,
           bitrate = ?, fps = ?, hdr = ?,
           audio_tracks = ?, subtitle_tracks = ?, external_subtitles = ?,
           scanned_at = CURRENT_TIMESTAMP,
@@ -26,6 +32,8 @@ export async function refreshMediaRow(mediaId, filePath) {
           verified = 0, verify_status = NULL
       WHERE id = ?
     `).run(
+      filePath,
+      basename(filePath),
       info.size,
       info.duration,
       info.video?.codec ?? null,
@@ -42,11 +50,13 @@ export async function refreshMediaRow(mediaId, filePath) {
     return info;
   } catch (err) {
     console.warn(`[media-row] re-probe failed for ${filePath}: ${err.message} — marking for rescan`);
-    db.prepare(`
-      UPDATE media_files
-      SET scanned_at = NULL, quality_score = NULL, quality_notes = '[]', verified = 0, verify_status = NULL
-      WHERE id = ?
-    `).run(mediaId);
+    try {
+      db.prepare(`
+        UPDATE media_files
+        SET scanned_at = NULL, quality_score = NULL, quality_notes = '[]', verified = 0, verify_status = NULL
+        WHERE id = ?
+      `).run(mediaId);
+    } catch (_) { /* no usable database (remote worker) — the server refreshes on completion */ }
     return null;
   }
 }

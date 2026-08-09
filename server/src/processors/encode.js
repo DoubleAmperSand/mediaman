@@ -4,7 +4,6 @@ import { dirname, basename, extname, join } from 'path';
 import { encodeFile, verifyFile, checkNvencAvailable, getGpuCount } from '../lib/ffmpeg.js';
 import { notifyPlex } from '../lib/plex.js';
 import { acquireTransferSlot } from '../lib/transfer-lock.js';
-import { refreshMediaRow } from '../lib/media-row.js';
 import db from '../db/index.js';
 
 const CODEC_EXT = { h265: '.mkv', av1: '.mkv', h264: '.mp4' };
@@ -95,6 +94,51 @@ async function waitForFileFree(filePath, job, { maxWaitMs = 300_000, pollMs = 15
   console.warn(`[encode] ${basename(filePath)} still in use after wait — proceeding with atomic rename anyway`);
 }
 
+/**
+ * Move the finished encode to its final path and retire the original.
+ *
+ * The output container does not always match the source: re-encoding an .mp4 or .m2ts to H265
+ * produces Matroska. Renaming that output onto the *original* path — which is what used to
+ * happen — left a Matroska file called .mp4, which players tolerate by sniffing but Plex and
+ * the *arrs misidentify, and which simply lies about what the file is.
+ *
+ * When the extension changes this is no longer a single atomic rename, so the order matters:
+ * put the new file in place first and remove the original only once that has succeeded. An
+ * interruption then leaves both files (recoverable) rather than neither.
+ */
+async function placeEncodedFile(tempPath, originalPath, encodeExt, job) {
+  const origExt = extname(originalPath);
+  const sameContainer = origExt.toLowerCase() === encodeExt.toLowerCase();
+  const targetPath = sameContainer
+    ? originalPath
+    : join(dirname(originalPath), `${basename(originalPath, origExt)}${encodeExt}`);
+
+  await waitForFileFree(originalPath, job);
+
+  if (sameContainer) {
+    // rename() replaces the target in one syscall — no window where the file is absent.
+    await rename(tempPath, targetPath);
+    return targetPath;
+  }
+
+  // Never clobber an unrelated file that already occupies the target name.
+  const existing = await stat(targetPath).catch(() => null);
+  if (existing) {
+    throw new Error(
+      `Cannot save the encode as ${basename(targetPath)} — a different file already exists there. ` +
+      `The encoded output is at ${basename(tempPath)}; move it manually to finish.`
+    );
+  }
+
+  await rename(tempPath, targetPath);
+  await unlink(originalPath).catch((err) => {
+    // The encode is safely in place; a failure here only leaves the old file behind.
+    console.warn(`[encode] saved ${basename(targetPath)} but could not remove the original ${basename(originalPath)}: ${err.message}`);
+  });
+  console.log(`[encode] container changed ${origExt} → ${encodeExt}: ${basename(targetPath)}`);
+  return targetPath;
+}
+
 export default async function encodeProcessor(job) {
   let { mediaId, filePath, codec, crf, preset, useCuda, container, speed, gpu } = job.data;
 
@@ -165,6 +209,7 @@ export default async function encodeProcessor(job) {
 // Copies file locally, encodes + verifies locally, copies result back, then swaps.
 async function encodeWithLocalCopy(job, { mediaId, filePath, codec, crf, preset, speed, useCuda, gpu, name, encodeExt, tempBase, gpuFallback }) {
   const workDir     = join(tempBase, job.id);
+  let swapped = false;
   const localInput  = join(workDir, basename(filePath));
   const localOutput = join(workDir, `${name}.encode${encodeExt}`);
   const nasTemp     = join(dirname(filePath), `${name}.mediaman-new${encodeExt}`);
@@ -226,28 +271,25 @@ async function encodeWithLocalCopy(job, { mediaId, filePath, codec, crf, preset,
     // Stage 5: Wait for file to be free, then atomically replace original (95 → 100%)
     // rename() on Linux atomically replaces the target — no window where the file is absent.
     // Any process that already has the original open keeps its fd valid until it closes.
-    await waitForFileFree(filePath, job);
     // Verify the original still exists immediately before the swap — fail loudly if it's gone
     await access(filePath, constants.R_OK).catch(() => {
       throw new Error(`Original file disappeared before swap: ${basename(filePath)}. Encoded output saved as ${basename(nasTemp)} — rename it manually to recover.`);
     });
-    await rename(nasTemp, filePath);
+    const finalPath = await placeEncodedFile(nasTemp, filePath, encodeExt, job);
+    swapped = true;
 
-    // Refresh the row from the file we just wrote so the Library reflects the new codec,
-    // size and bitrate immediately instead of waiting for a rescan that nothing schedules.
-    await refreshMediaRow(mediaId, filePath);
-
-    await notifyPlex(filePath);
+    await notifyPlex(finalPath);
 
     await job.updateProgress(100);
-    return { codec, verifyStatus: verify.status, outputPath: filePath, gpuFallback };
+    return { codec, verifyStatus: verify.status, outputPath: finalPath, gpuFallback };
 
   } finally {
     // Always clean up local temp dir, even on failure
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
 
-    // If we failed before completing the swap, remove the NAS temp file if it exists
-    await unlink(nasTemp).catch(() => {});
+    // If we failed before completing the swap, remove the NAS temp file if it exists.
+    // After a successful swap nasTemp has already been renamed away, so skip it.
+    if (!swapped) await unlink(nasTemp).catch(() => {});
   }
 }
 
@@ -289,18 +331,13 @@ async function encodeInPlace(job, { mediaId, filePath, codec, crf, preset, speed
     if (tempStat.size === 0) {
       throw new Error(`Encoded temp file is empty — aborting swap. Original is untouched at ${basename(filePath)}.`);
     }
-    await waitForFileFree(filePath, job);
-    await rename(tempPath, filePath);
+    const finalPath = await placeEncodedFile(tempPath, filePath, encodeExt, job);
     swapped = true;
 
-    // Refresh the row from the file we just wrote so the Library reflects the new codec,
-    // size and bitrate immediately instead of waiting for a rescan that nothing schedules.
-    await refreshMediaRow(mediaId, filePath);
-
-    await notifyPlex(filePath);
+    await notifyPlex(finalPath);
 
     await job.updateProgress(100);
-    return { codec, verifyStatus: verify.status, outputPath: filePath, gpuFallback };
+    return { codec, verifyStatus: verify.status, outputPath: finalPath, gpuFallback };
 
   } finally {
     // Clean up temp file if the swap didn't complete (corrupt check failure, rename error, etc.)

@@ -3,7 +3,7 @@ import express from 'express';
 import cors from 'cors';
 import { createServer } from 'http';
 import { Server } from 'socket.io';
-import { join, dirname } from 'path';
+import { join, dirname, basename } from 'path';
 import { fileURLToPath } from 'url';
 import { existsSync } from 'fs';
 
@@ -33,6 +33,7 @@ import {
 } from './jobs/queues.js';
 import { checkNvencAvailable, getGpuCount } from './lib/ffmpeg.js';
 import { publishTransferLimit } from './lib/transfer-lock.js';
+import { refreshMediaRow } from './lib/media-row.js';
 import { notify } from './lib/notifications.js';
 import { initScheduler } from './lib/scheduler.js';
 import { startDiscoveryBroadcast } from './lib/discovery.js';
@@ -215,6 +216,12 @@ async function resolveProcessedBy(type, jobId) {
   }
 }
 
+// Job types that rewrite the media file itself, and so invalidate its library row.
+const FILE_MUTATING_JOBS = new Set([
+  'encode', 'audio-remove', 'subtitle-remove', 'subtitle-burn',
+  'track-remove', 'audio-patch', 'audio-sync'
+]);
+
 // BullMQ → Socket.io bridge
 function bridgeQueueEvents(events, type) {
   events.on('progress', ({ jobId, data }) => {
@@ -231,6 +238,20 @@ function bridgeQueueEvents(events, type) {
 
     const jobRow = db.prepare('SELECT data FROM jobs WHERE id = ?').get(jobId);
     const jobData = jobRow ? JSON.parse(jobRow.data) : {};
+
+    // A job that rewrites a file must leave the library describing the file that now exists.
+    // This lives here rather than inside the processor because remote workers run the same
+    // processor code against their own throwaway database, so a worker-run encode never
+    // updated the real row at all. The worker reports its own mount path (/mnt/Media/...), so
+    // rebuild the server-side path from the job's original filePath plus the basename the job
+    // finished with — that carries a container change (.mp4 → .mkv) without needing to know
+    // anything about the worker's mount layout.
+    if (FILE_MUTATING_JOBS.has(type) && jobData.mediaId && jobData.filePath) {
+      const finished = returnvalue?.outputPath || returnvalue?.filePath || jobData.filePath;
+      const serverPath = join(dirname(jobData.filePath), basename(finished));
+      refreshMediaRow(jobData.mediaId, serverPath)
+        .catch(e => console.warn(`[media-row] refresh after ${type} failed: ${e.message}`));
+    }
 
     if (type === 'encode') notify('encode_done', { ...jobData, result: returnvalue });
     else if (type === 'scan') notify('scan_done', { ...jobData, result: returnvalue });

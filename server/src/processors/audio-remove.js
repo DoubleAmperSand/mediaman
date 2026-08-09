@@ -3,7 +3,6 @@ import { dirname, basename, extname, join } from 'path';
 import { spawn } from 'child_process';
 import { existsSync } from 'fs';
 import db from '../db/index.js';
-import { refreshMediaRow } from '../lib/media-row.js';
 
 const FFMPEG = existsSync('/workspace/bin/ffmpeg') ? '/workspace/bin/ffmpeg' : 'ffmpeg';
 
@@ -41,9 +40,8 @@ export default async function audioRemoveProcessor(job) {
     // Atomic swap — rename replaces target in one syscall; original is never deleted first
     await rename(tmpPath, filePath);
 
-    // Refresh from the rewritten file so the Library shows the remaining tracks and the
-    // new size straight away rather than waiting for a rescan.
-    await refreshMediaRow(mediaId, filePath);
+    // The library row is refreshed by the server's job-completion handler, which also
+    // covers this job running on a remote worker that has no database.
     await job.updateProgress(100);
     return { removed: trackIndex, filePath };
   } catch (err) {
