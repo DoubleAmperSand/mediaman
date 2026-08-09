@@ -21,9 +21,12 @@ router.get('/', (req, res) => {
   const offset = (parseInt(page) - 1) * parseInt(limit);
 
   const total = db.prepare(`SELECT COUNT(*) as n FROM jobs ${where}`).get(...params).n;
+  // rowid breaks the tie. A batch queued in one go shares an identical created_at (the column
+  // is only second-resolution), so ordering by it alone left the newest job anywhere in the
+  // group — the reason the most recent failure did not appear at the top of the list.
   const jobs = db.prepare(`
     SELECT * FROM jobs ${where}
-    ORDER BY created_at DESC
+    ORDER BY created_at DESC, rowid DESC
     LIMIT ? OFFSET ?
   `).all(...params, parseInt(limit), offset);
 
@@ -46,6 +49,25 @@ router.get('/queue-stats', async (req, res) => {
   } catch {
     res.json({ scan: {}, encode: {}, verify: {} });
   }
+});
+
+// Clear finished jobs. Declared before '/:id' so the literal path wins the route match.
+// Only terminal states are ever removed — deleting a pending or active row would orphan the
+// BullMQ job that is still running and lose the only record of it.
+const CLEARABLE = ['completed', 'failed', 'cancelled'];
+
+router.delete('/history', (req, res) => {
+  const { status } = req.query;
+  let statuses = CLEARABLE;
+  if (status) {
+    statuses = String(status).split(',').map(s => s.trim()).filter(s => CLEARABLE.includes(s));
+    if (!statuses.length) {
+      return res.status(400).json({ error: `status must be one or more of: ${CLEARABLE.join(', ')}` });
+    }
+  }
+  const placeholders = statuses.map(() => '?').join(',');
+  const info = db.prepare(`DELETE FROM jobs WHERE status IN (${placeholders})`).run(...statuses);
+  res.json({ ok: true, deleted: info.changes, statuses });
 });
 
 router.get('/:id', (req, res) => {

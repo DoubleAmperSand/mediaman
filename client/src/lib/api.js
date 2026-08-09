@@ -71,6 +71,7 @@ export const jobs = {
   subtitleRemove: (data) => api.post('/jobs/subtitle-remove', data).then(r => r.data),
   trackRemove: (data) => api.post('/jobs/track-remove', data).then(r => r.data),
   cancel: (id) => api.delete(`/jobs/${id}`).then(r => r.data),
+  clearHistory: (status) => api.delete('/jobs/history', { params: status ? { status } : {} }).then(r => r.data),
   retry:  (id) => api.post(`/jobs/${id}/retry`).then(r => r.data),
   foreignScan:  (data) => api.post('/jobs/foreign-scan', data).then(r => r.data),
   subtitleBurn: (data) => api.post('/jobs/subtitle-burn', data).then(r => r.data)

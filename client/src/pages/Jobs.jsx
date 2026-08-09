@@ -54,6 +54,7 @@ export default function Jobs() {
   const [total, setTotal] = useState(0);
   const [tab, setTab] = useState('active');
   const [loading, setLoading] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const [workflowRuns, setWorkflowRuns] = useState([]);
   const startTimesRef = useRef({});
 
@@ -159,6 +160,25 @@ export default function Jobs() {
     all:     jobs.length
   };
 
+  async function clearHistory() {
+    // Running and queued jobs are deliberately out of scope server-side; say so plainly here
+    // so nobody expects this to cancel work in flight.
+    const runningNote = active.length + pending.length > 0
+      ? `\n\n${active.length + pending.length} running/queued job(s) will be kept.`
+      : '';
+    if (!confirm(`Delete ${done.length} finished job(s) from the history? This cannot be undone.${runningNote}`)) return;
+    setClearing(true);
+    try {
+      await jobsApi.clearHistory();
+      fetchJobs();
+      fetchWorkflowRuns();
+    } catch (_) {
+      /* leave the list as-is; the refresh below will show the real state */
+    } finally {
+      setClearing(false);
+    }
+  }
+
   return (
     <div className="p-6 space-y-5">
       <div className="flex items-center justify-between">
@@ -166,13 +186,24 @@ export default function Jobs() {
           <h1 className="text-xl font-bold text-text-primary">Jobs</h1>
           <p className="text-text-secondary text-sm mt-0.5">{total.toLocaleString()} total jobs</p>
         </div>
-        <button
-          onClick={() => { fetchJobs(); fetchWorkflowRuns(); }}
-          className="flex items-center gap-2 px-3 py-2 bg-surface-700 hover:bg-surface-600 text-text-secondary hover:text-text-primary rounded-lg text-sm transition-colors"
-        >
-          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
-          Refresh
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={clearHistory}
+            disabled={clearing || done.length === 0}
+            title={done.length === 0 ? 'No finished jobs to clear' : 'Remove all completed, failed and cancelled jobs'}
+            className="flex items-center gap-2 px-3 py-2 bg-surface-700 hover:bg-red-600/80 disabled:opacity-40 disabled:hover:bg-surface-700 disabled:cursor-not-allowed text-text-secondary hover:text-white rounded-lg text-sm transition-colors"
+          >
+            <Trash2 size={14} />
+            {clearing ? 'Clearing…' : 'Clear History'}
+          </button>
+          <button
+            onClick={() => { fetchJobs(); fetchWorkflowRuns(); }}
+            className="flex items-center gap-2 px-3 py-2 bg-surface-700 hover:bg-surface-600 text-text-secondary hover:text-text-primary rounded-lg text-sm transition-colors"
+          >
+            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+            Refresh
+          </button>
+        </div>
       </div>
 
       {/* Tabs */}

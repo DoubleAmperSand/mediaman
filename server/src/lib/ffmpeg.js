@@ -166,7 +166,70 @@ export async function probeFile(filePath) {
 // jobId → ffmpeg pid, so the cancel endpoint can kill the process
 export const activeEncodes = new Map();
 
-export function encodeFile({ input, output, codec, preset, speed, crf, useCuda, gpu, readrate, onProgress, jobId }) {
+// Subtitle formats that are pictures rather than text. Matroska carries them happily; MP4
+// has no binding for any of them.
+const BITMAP_SUBS = new Set(['dvd_subtitle', 'hdmv_pgs_subtitle', 'dvb_subtitle', 'xsub']);
+
+/**
+ * Pick `-c:s` to match the *output container*, not the source.
+ *
+ * `-c:s copy` was unconditional, which silently breaks the common case of an .mp4 source
+ * (MP4 timed text, `mov_text`) being re-encoded into .mkv: Matroska has no mov_text binding,
+ * so FFmpeg aborts while writing the header — "Subtitle codec 94213 is not supported" — before
+ * a single frame is encoded. Every such file failed while .mkv sources succeeded.
+ */
+function subtitleArgsFor(outExt, codecs) {
+  if (!codecs.length) return [];                     // nothing to map
+  const ext = outExt.toLowerCase();
+  if (ext === '.mkv' || ext === '.webm') {
+    // Matroska takes srt/ass/ssa/webvtt and every bitmap format — just not mov_text.
+    return codecs.includes('mov_text') ? ['-c:s', 'srt'] : ['-c:s', 'copy'];
+  }
+  if (ext === '.mp4' || ext === '.m4v') {
+    // Bitmap subs cannot be represented in MP4 at all; dropping them is the only way the
+    // mux can succeed, so do it explicitly rather than letting FFmpeg fail.
+    if (codecs.some(c => BITMAP_SUBS.has(c))) return ['-sn'];
+    return codecs.every(c => c === 'mov_text') ? ['-c:s', 'copy'] : ['-c:s', 'mov_text'];
+  }
+  return ['-c:s', 'copy'];
+}
+
+async function probeSubtitleCodecs(input) {
+  try {
+    const { stdout } = await execFileAsync(FFPROBE, [
+      '-v', 'error', '-select_streams', 's',
+      '-show_entries', 'stream=codec_name', '-of', 'csv=p=0', input
+    ], { timeout: 15_000 });
+    return stdout.split('\n').map(s => s.trim()).filter(Boolean);
+  } catch {
+    return null;   // probe failed — caller falls back to copy, i.e. previous behaviour
+  }
+}
+
+// FFmpeg reports the real diagnosis several lines before it gives up and then signs off with a
+// generic "Conversion failed!". Taking the last line (the old behaviour) therefore stored that
+// same useless string for every single failure. Keep the *first* meaningful errors instead —
+// with FFmpeg the earliest complaint is the root cause and everything after it is fallout.
+const FFMPEG_NOISE = /^(ffmpeg version|built with|configuration:|lib(av|sw|postproc)|Input #|Output #|Stream #|Stream mapping|Metadata:|Duration:|encoder|Press \[q\]|frame=|video:|size=|\s*$)/i;
+const FFMPEG_SIGNIFICANT = /(not supported|not implemented|Invalid|No such file|Permission denied|Unable to|Could not|Cannot|Failed|Error|denied|corrupt|incorrect)/i;
+
+export function extractFfmpegError(stderrBuf, code) {
+  const stripPrefix = (l) => l.replace(/^\[[^\]]*@\s*0x[0-9a-f]+\]\s*/i, '').trim();
+  const candidates = (stderrBuf || '')
+    .split('\n')
+    .map(l => l.trim())
+    .filter(l => l && !FFMPEG_NOISE.test(l))
+    .map(stripPrefix)
+    .filter(l => l && !/^Conversion failed!?$/i.test(l));
+
+  const significant = candidates.filter(l => FFMPEG_SIGNIFICANT.test(l));
+  const picked = [...new Set(significant.length ? significant : candidates)].slice(0, 3);
+  if (!picked.length) return `FFmpeg exited with code ${code}`;
+  const msg = picked.join(' | ');
+  return msg.length > 500 ? `${msg.slice(0, 497)}...` : msg;
+}
+
+export async function encodeFile({ input, output, codec, preset, speed, crf, useCuda, gpu, readrate, onProgress, jobId }) {
   // gpu is a numeric index (0, 1, 2…); undefined means "let the driver decide"
   const gpuIndex = gpu != null ? parseInt(gpu) : null;
   const hwaccel = useCuda
@@ -188,13 +251,16 @@ export function encodeFile({ input, output, codec, preset, speed, crf, useCuda, 
   // -readrate limits how fast FFmpeg reads the source (input option, must go before -i)
   const readrateArgs = (readrate && readrate !== 'unlimited') ? ['-readrate', readrate] : [];
 
+  const srcSubCodecs = await probeSubtitleCodecs(input);
+  const subtitleArgs = srcSubCodecs === null ? ['-c:s', 'copy'] : subtitleArgsFor(extname(output), srcSubCodecs);
+
   const args = [
     ...hwaccel,
     ...readrateArgs,
     '-i', input,
     ...encoderArgs,
     '-c:a', 'copy',
-    '-c:s', 'copy',
+    ...subtitleArgs,
     '-progress', 'pipe:1',
     '-y',
     output
@@ -242,11 +308,7 @@ export function encodeFile({ input, output, codec, preset, speed, crf, useCuda, 
       if (code === 0) {
         resolve({ output });
       } else {
-        const errorLine = stderrBuf.split('\n')
-          .map(l => l.trim())
-          .filter(l => l && !l.startsWith('ffmpeg') && !l.startsWith('Input') && !l.startsWith('Stream') && !l.startsWith('Output'))
-          .pop() || `FFmpeg exited with code ${code}`;
-        reject(new Error(errorLine));
+        reject(new Error(extractFfmpegError(stderrBuf, code)));
       }
     });
   });
