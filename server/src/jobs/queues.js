@@ -26,16 +26,32 @@ function attachRedisErrorLogger(conn, label) {
 
 const connection = attachRedisErrorLogger(new IORedis(redisUrl, { maxRetriesPerRequest: null }), 'shared');
 
-export async function checkRedisConnection() {
-  const probe = new IORedis(redisUrl, { maxRetriesPerRequest: 1, connectTimeout: 5000, lazyConnect: true });
+// PING the connection the app actually uses rather than dialling a fresh one. A per-check
+// probe misreports in both directions: when Redis is at its client limit it answers new
+// connections with "max number of clients reached" (surfacing as "Connection is closed.")
+// while every established queue connection keeps working perfectly — so the dashboard cried
+// outage during a healthy run — and it opened one more connection at exactly the moment
+// Redis had none to spare. Pinging the shared connection reports on the thing that matters.
+export async function checkRedisConnection({ timeoutMs = 5000 } = {}) {
   try {
-    await probe.connect();
-    await probe.ping();
+    if (connection.status !== 'ready') {
+      // Never ping a non-ready client: with ioredis's offline queue the command is buffered
+      // rather than rejected, so this would hang instead of reporting a failure.
+      const ready = await new Promise((resolve) => {
+        const done = (v) => { clearTimeout(timer); connection.off('ready', onReady); resolve(v); };
+        const onReady = () => done(true);
+        const timer = setTimeout(() => done(false), timeoutMs);
+        timer.unref?.();
+        connection.once('ready', onReady);
+      });
+      if (!ready) {
+        return { ok: false, url: redisUrl, error: `not connected (status: ${connection.status})` };
+      }
+    }
+    await connection.ping();
     return { ok: true, url: redisUrl };
   } catch (err) {
     return { ok: false, url: redisUrl, error: err.message };
-  } finally {
-    probe.disconnect();
   }
 }
 
