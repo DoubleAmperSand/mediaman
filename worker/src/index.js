@@ -207,6 +207,12 @@ const CONCURRENCY_MAP = {
   'track-remove':   1,
 };
 
+// BullMQ treats a caller-supplied ioredis instance as "shared" and deliberately
+// does NOT close it in Queue#close() / Worker#close() — closing is the caller's
+// job. Nothing here did that, so every connection this function handed out
+// leaked for the life of the process. Track them all so they can be closed.
+const ownedConnections = new Set();
+
 function makeConnection() {
   const conn = new IORedis(cfg.redisUrl, { maxRetriesPerRequest: null, enableReadyCheck: false });
   // Without an 'error' listener, a failed (re)connect re-throws as an uncaughtException and
@@ -214,13 +220,46 @@ function makeConnection() {
   // "failed to fetch" after a Redis or Server URL change. Log it and let ioredis reconnect
   // in the background (maxRetriesPerRequest:null) until Redis is reachable again.
   conn.on('error', (err) => console.warn(`[redis] ${err.code || err.message} — reconnecting in background`));
+  ownedConnections.add(conn);
   return conn;
+}
+
+// One connection shared by every queue-stats read, opened once and reused. The
+// heartbeat used to build `new Queue(name, { connection: makeConnection() })`
+// per queue per tick and rely on `q.close()` to clean up — which it does not do
+// for a supplied instance. That leaked five sockets every ten seconds, and in
+// about five hours it exhausted Redis's 10,000-client limit and locked every
+// other client on the LAN out with "ERR max number of clients reached".
+let statsConnection = null;
+const statsQueues = new Map();
+
+function statsQueue(name) {
+  if (!statsQueues.has(name)) {
+    if (!statsConnection) statsConnection = makeConnection();
+    statsQueues.set(name, new Queue(name, { connection: statsConnection }));
+  }
+  return statsQueues.get(name);
+}
+
+async function closeOwnedConnections() {
+  statsQueues.clear();
+  statsConnection = null;
+  for (const conn of ownedConnections) {
+    // quit() drains in-flight commands; disconnect() is the fallback for a
+    // connection that is already down and would never ack the QUIT.
+    try { await conn.quit(); } catch (_) { try { conn.disconnect(); } catch (_) {} }
+  }
+  ownedConnections.clear();
 }
 
 async function startWorkers(processors) {
   // Close any existing workers first
   for (const w of bullWorkers) { try { await w.close(); } catch (_) {} }
   bullWorkers = [];
+
+  // …and the connections those workers were handed. Without this, every restart
+  // (config save, re-pair, server rediscovery) stranded one socket per queue.
+  await closeOwnedConnections();
 
   connection = makeConnection();
 
@@ -827,9 +866,7 @@ async function main() {
     const stats = [];
     for (const w of bullWorkers) {
       try {
-        const q = new Queue(w.name, { connection: makeConnection() });
-        const counts = await q.getJobCounts('waiting', 'active');
-        await q.close();
+        const counts = await statsQueue(w.name).getJobCounts('waiting', 'active');
         stats.push({ name: w.name, waiting: counts.waiting || 0, active: counts.active || 0 });
       } catch (_) {}
     }
@@ -840,10 +877,12 @@ async function main() {
   process.on('SIGTERM', async () => {
     console.log('SIGTERM — shutting down gracefully');
     for (const w of bullWorkers) { try { await w.close(); } catch (_) {} }
+    await closeOwnedConnections();
     process.exit(0);
   });
   process.on('SIGINT', async () => {
     for (const w of bullWorkers) { try { await w.close(); } catch (_) {} }
+    await closeOwnedConnections();
     process.exit(0);
   });
 }
