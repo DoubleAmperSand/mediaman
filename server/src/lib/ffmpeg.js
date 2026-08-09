@@ -166,6 +166,17 @@ export async function probeFile(filePath) {
 // jobId → ffmpeg pid, so the cancel endpoint can kill the process
 export const activeEncodes = new Map();
 
+const NVENC_TO_CPU = { p1:'ultrafast', p2:'superfast', p3:'veryfast', p4:'medium', p5:'slow', p6:'slower', p7:'veryslow' };
+const CPU_TO_NVENC = { ultrafast:'p1', superfast:'p2', veryfast:'p3', faster:'p4', fast:'p4', medium:'p4', slow:'p5', slower:'p6', veryslow:'p7' };
+
+// Map a configured speed onto the scale the selected encoder understands, in either direction,
+// so the same setting works whether the job lands on NVENC or falls back to CPU.
+export function resolvePreset(speed, useCuda) {
+  const s = String(speed || '').trim().toLowerCase();
+  if (useCuda) return /^p[1-7]$/.test(s) ? s : (CPU_TO_NVENC[s] || 'p4');
+  return NVENC_TO_CPU[s] || (CPU_TO_NVENC[s] ? s : 'medium');
+}
+
 // Subtitle formats that are pictures rather than text. Matroska carries them happily; MP4
 // has no binding for any of them.
 const BITMAP_SUBS = new Set(['dvd_subtitle', 'hdmv_pgs_subtitle', 'dvb_subtitle', 'xsub']);
@@ -242,11 +253,15 @@ export async function encodeFile({ input, output, codec, preset, speed, crf, use
     av1:  useCuda ? 'av1_nvenc'  : 'libaom-av1'
   };
 
-  // GPU presets use Nvidia p1-p7 scale; CPU uses ultrafast→veryslow
+  // GPU presets use Nvidia's p1-p7 scale; CPU uses ultrafast→veryslow. The two are not
+  // interchangeable: handing libx265 a "p1" makes FFmpeg refuse to open the encoder at all
+  // ("Error setting preset/tune p1/(null)"). That is exactly what a GPU job hitting the CPU
+  // fallback used to do — the preset was carried over untranslated and the job died on a
+  // machine with no NVENC. Translate to whichever scale the chosen encoder actually speaks.
   const encoderArgs = useCuda
-    ? ['-c:v', codecMap[codec], '-preset', speed || 'p4', '-cq', String(crf || 23),
+    ? ['-c:v', codecMap[codec], '-preset', resolvePreset(speed, true), '-cq', String(crf || 23),
        ...(gpuIndex != null ? ['-gpu', String(gpuIndex)] : [])]
-    : ['-c:v', codecMap[codec], '-preset', speed || 'medium', '-crf', String(crf || 23)];
+    : ['-c:v', codecMap[codec], '-preset', resolvePreset(speed, false), '-crf', String(crf || 23)];
 
   // -readrate limits how fast FFmpeg reads the source (input option, must go before -i)
   const readrateArgs = (readrate && readrate !== 'unlimited') ? ['-readrate', readrate] : [];
