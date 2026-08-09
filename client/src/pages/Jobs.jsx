@@ -160,6 +160,15 @@ export default function Jobs() {
     all:     jobs.length
   };
 
+  // Workflow runs and standalone jobs used to render as two concatenated lists, so every
+  // workflow run sat above every job regardless of age — a 15-day-old run pinned above an
+  // encode from an hour ago. Interleave them into one timeline instead. The sort is stable,
+  // so jobs sharing a created_at keep the order the API already resolved for them.
+  const historyItems = [
+    ...workflowRuns.map(run => ({ kind: 'run', key: `run-${run.id}`, at: run.created_at || '', run })),
+    ...done.map(job => ({ kind: 'job', key: `job-${job.id}`, at: job.created_at || '', job }))
+  ].sort((a, b) => b.at.localeCompare(a.at));
+
   async function clearHistory() {
     // Running and queued jobs are deliberately out of scope server-side; say so plainly here
     // so nobody expects this to cancel work in flight.
@@ -253,8 +262,10 @@ export default function Jobs() {
           {/* History — workflow runs grouped, then standalone jobs */}
           {(tab === 'history' || tab === 'all') && (workflowRuns.length > 0 || done.length > 0) && (
             <Section title="History" count={workflowRuns.length + done.length}>
-              {workflowRuns.map(run => <WorkflowRunCard key={run.id} run={run} />)}
-              {done.map(job => <JobCard key={job.id} job={job} onCancel={cancelJob} onRetry={retryJob} compact />)}
+              {historyItems.map(item => item.kind === 'run'
+                ? <WorkflowRunCard key={item.key} run={item.run} />
+                : <JobCard key={item.key} job={item.job} onCancel={cancelJob} onRetry={retryJob} compact />
+              )}
             </Section>
           )}
         </div>
