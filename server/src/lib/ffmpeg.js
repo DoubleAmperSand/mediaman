@@ -253,11 +253,28 @@ export async function encodeFile({ input, output, codec, preset, speed, crf, use
 
   const srcSubCodecs = await probeSubtitleCodecs(input);
   const subtitleArgs = srcSubCodecs === null ? ['-c:s', 'copy'] : subtitleArgsFor(extname(output), srcSubCodecs);
+  const dropSubs = subtitleArgs[0] === '-sn';
+
+  // Map streams explicitly. Without -map, FFmpeg's default selection keeps exactly ONE stream
+  // of each type — the "best" video, audio and subtitle — so any file with more than one audio
+  // track silently lost the rest. A broadcast recording with 5.1 + stereo, or a film with a
+  // commentary track, came out with a single track and no error to say so. That is permanent
+  // once the source is replaced.
+  //
+  // 0:v:0 deliberately takes only the first video stream: an MPEG-TS recording can carry
+  // several programmes, and cover art appears as a second video stream that must not be
+  // re-encoded as video. '?' makes audio and subtitles optional so files without them still mux.
+  const mapArgs = [
+    '-map', '0:v:0',
+    '-map', '0:a?',
+    ...(dropSubs ? [] : ['-map', '0:s?'])
+  ];
 
   const args = [
     ...hwaccel,
     ...readrateArgs,
     '-i', input,
+    ...mapArgs,
     ...encoderArgs,
     '-c:a', 'copy',
     ...subtitleArgs,
