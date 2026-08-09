@@ -18,11 +18,12 @@ const RESOLUTION_FILTERS = [
 export default function Library() {
   const [data, setData]         = useState({ data: [], total: 0, pages: 1 });
   const [libraries, setLibraries] = useState([]);
-  const [filters, setFilters]   = useState({ search: '', resolution: 0, library_id: '', bad_metadata: false, sort: 'filename', order: 'asc', page: 1 });
+  const [filters, setFilters]   = useState({ search: '', resolution: 0, library_id: '', codec: '', bad_metadata: false, sort: 'filename', order: 'asc', page: 1 });
   const [loading, setLoading]   = useState(false);
   const [selected, setSelected] = useState(new Set()); // checked row IDs
   const [drawerItem, setDrawerItem] = useState(null);
   const [badMetaCount, setBadMetaCount] = useState(0);
+  const [codecOptions, setCodecOptions] = useState([]); // [{ codec, count }] from /media/stats
   const [playerItem, setPlayerItem] = useState(null);
   const [encodeFiles, setEncodeFiles] = useState(null); // null = modal closed
   const [toast, setToast] = useState(null); // { message } — auto-dismisses
@@ -44,6 +45,7 @@ export default function Library() {
       const result = await mediaApi.list({
         search: filters.search || undefined,
         library_id: filters.library_id || undefined,
+        codec: filters.codec || undefined,
         min_height: resFilter.min || undefined,
         max_height: resFilter.max || undefined,
         bad_metadata: filters.bad_metadata ? '1' : undefined,
@@ -60,6 +62,9 @@ export default function Library() {
 
   useEffect(() => { fetchMedia(); }, [fetchMedia]);
   useEffect(() => { librariesApi.list().then(setLibraries).catch(() => {}); }, []);
+  // Codec choices come from what is actually in the library, so the dropdown never offers
+  // a codec with zero files or hides one that exists.
+  useEffect(() => { mediaApi.stats().then(s => setCodecOptions(s.codecs || [])).catch(() => {}); }, []);
   useEffect(() => { mediaApi.badMetadataCount().then(r => setBadMetaCount(r.count)).catch(() => {}); }, []);
   useEffect(() => {
     autoApi.list().then(all => {
@@ -156,6 +161,18 @@ export default function Library() {
         >
           <option value="">All Libraries</option>
           {libraries.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+        </select>
+        <select
+          value={filters.codec}
+          onChange={e => setFilters(f => ({ ...f, codec: e.target.value, page: 1 }))}
+          className="bg-surface-800 border border-border rounded-lg px-3 py-2 text-sm text-text-primary focus:outline-none focus:border-indigo-500"
+        >
+          <option value="">All Codecs</option>
+          {codecOptions.map(c => (
+            <option key={c.codec} value={c.codec}>
+              {c.codec.toUpperCase()} ({c.count.toLocaleString()})
+            </option>
+          ))}
         </select>
         <div className="flex bg-surface-800 border border-border rounded-lg overflow-hidden">
           {RESOLUTION_FILTERS.map((r, i) => (

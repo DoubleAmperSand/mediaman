@@ -4,6 +4,7 @@ import { dirname, basename, extname, join } from 'path';
 import { encodeFile, verifyFile, checkNvencAvailable, getGpuCount } from '../lib/ffmpeg.js';
 import { notifyPlex } from '../lib/plex.js';
 import { acquireTransferSlot } from '../lib/transfer-lock.js';
+import { refreshMediaRow } from '../lib/media-row.js';
 import db from '../db/index.js';
 
 const CODEC_EXT = { h265: '.mkv', av1: '.mkv', h264: '.mp4' };
@@ -232,11 +233,9 @@ async function encodeWithLocalCopy(job, { mediaId, filePath, codec, crf, preset,
     });
     await rename(nasTemp, filePath);
 
-    db.prepare(`
-      UPDATE media_files
-      SET scanned_at = NULL, quality_score = NULL, quality_notes = '[]', verified = 0, verify_status = NULL
-      WHERE id = ?
-    `).run(mediaId);
+    // Refresh the row from the file we just wrote so the Library reflects the new codec,
+    // size and bitrate immediately instead of waiting for a rescan that nothing schedules.
+    await refreshMediaRow(mediaId, filePath);
 
     await notifyPlex(filePath);
 
@@ -294,11 +293,9 @@ async function encodeInPlace(job, { mediaId, filePath, codec, crf, preset, speed
     await rename(tempPath, filePath);
     swapped = true;
 
-    db.prepare(`
-      UPDATE media_files
-      SET scanned_at = NULL, quality_score = NULL, quality_notes = '[]', verified = 0, verify_status = NULL
-      WHERE id = ?
-    `).run(mediaId);
+    // Refresh the row from the file we just wrote so the Library reflects the new codec,
+    // size and bitrate immediately instead of waiting for a rescan that nothing schedules.
+    await refreshMediaRow(mediaId, filePath);
 
     await notifyPlex(filePath);
 
