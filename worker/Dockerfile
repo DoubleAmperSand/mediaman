@@ -14,11 +14,22 @@ RUN apt-get update && \
 # it is current (matches the dev binary at /workspace/bin), reliably ships the *_nvenc
 # encoders, and dlopen's the host's libnvidia-encode at runtime — which the NVIDIA container
 # runtime provides, so the container must be started with --gpus all / --runtime=nvidia.
-RUN curl -fsSL https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz -o /tmp/ffmpeg.tar.xz && \
-    mkdir -p /tmp/ffmpeg && tar -xJf /tmp/ffmpeg.tar.xz -C /tmp/ffmpeg --strip-components=1 && \
-    cp /tmp/ffmpeg/bin/ffmpeg /tmp/ffmpeg/bin/ffprobe /usr/local/bin/ && \
-    chmod +x /usr/local/bin/ffmpeg /usr/local/bin/ffprobe && \
-    rm -rf /tmp/ffmpeg /tmp/ffmpeg.tar.xz
+# Two FFmpeg builds, because NVENC's minimum driver moves with the SDK. Master (current) is
+# the default; builds from 2026-06 onward need SDK 13.1 / driver >= 610 and refuse to open the
+# encoder on anything older. The pinned May-2026 build still speaks SDK 13.0, so it covers
+# drivers below that. The app probes both at startup and uses whichever this host's driver can
+# actually drive, falling back to CPU only if neither works.
+ARG FFMPEG_COMPAT_TAG=autobuild-2026-05-31-13-22
+ARG FFMPEG_COMPAT_ASSET=ffmpeg-N-124714-g49a77d37be-linux64-gpl.tar.xz
+RUN set -eux; \
+    curl -fsSL https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz -o /tmp/ffmpeg.tar.xz; \
+    mkdir -p /tmp/ffmpeg; tar -xJf /tmp/ffmpeg.tar.xz -C /tmp/ffmpeg --strip-components=1; \
+    cp /tmp/ffmpeg/bin/ffmpeg /tmp/ffmpeg/bin/ffprobe /usr/local/bin/; \
+    curl -fsSL "https://github.com/BtbN/FFmpeg-Builds/releases/download/${FFMPEG_COMPAT_TAG}/${FFMPEG_COMPAT_ASSET}" -o /tmp/ffmpeg-compat.tar.xz; \
+    mkdir -p /tmp/ffmpeg-compat; tar -xJf /tmp/ffmpeg-compat.tar.xz -C /tmp/ffmpeg-compat --strip-components=1; \
+    cp /tmp/ffmpeg-compat/bin/ffmpeg /usr/local/bin/ffmpeg-compat; \
+    chmod +x /usr/local/bin/ffmpeg /usr/local/bin/ffprobe /usr/local/bin/ffmpeg-compat; \
+    rm -rf /tmp/ffmpeg /tmp/ffmpeg.tar.xz /tmp/ffmpeg-compat /tmp/ffmpeg-compat.tar.xz
 
 WORKDIR /app
 COPY worker/package.json .

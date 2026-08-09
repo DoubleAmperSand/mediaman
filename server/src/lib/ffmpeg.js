@@ -14,6 +14,46 @@ const BIN_DIR = '/workspace/bin';
 const FFMPEG  = process.env.FFMPEG_PATH  || (existsSync(`${BIN_DIR}/ffmpeg`)  ? `${BIN_DIR}/ffmpeg`  : 'ffmpeg');
 const FFPROBE = process.env.FFPROBE_PATH || (existsSync(`${BIN_DIR}/ffprobe`) ? `${BIN_DIR}/ffprobe` : 'ffprobe');
 
+// A second, older FFmpeg kept beside the current one purely for NVENC compatibility.
+//
+// FFmpeg master tracks the newest NVENC SDK, and each SDK bump raises the minimum driver:
+// builds from 2026-06 onward require SDK 13.1, i.e. driver >= 610, and refuse to open the
+// encoder on anything older — "Driver does not support the required nvenc API version.
+// Required: 13.1 Found: 13.0". That silently turned every GPU node into a CPU encoder.
+// Rather than pin everyone to an old FFmpeg, ship both and let the machine decide at runtime.
+const FFMPEG_COMPAT = process.env.FFMPEG_COMPAT_PATH
+  || (existsSync('/usr/local/bin/ffmpeg-compat') ? '/usr/local/bin/ffmpeg-compat' : null);
+
+// Which binary can actually drive this host's NVENC. Probed once, then cached.
+let _nvencBinary; // undefined = not probed, null = none work
+async function probeNvenc(bin) {
+  try {
+    await execFileAsync(bin, [
+      '-hide_banner', '-f', 'lavfi', '-i', 'nullsrc=s=320x240:d=0.1',
+      '-frames:v', '1', '-c:v', 'hevc_nvenc', '-f', 'null', '-'
+    ], { timeout: 15000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function resolveNvencBinary() {
+  if (_nvencBinary !== undefined) return _nvencBinary;
+  for (const bin of [FFMPEG, FFMPEG_COMPAT]) {
+    if (!bin) continue;
+    if (await probeNvenc(bin)) {
+      if (bin !== FFMPEG) {
+        console.log(`[ffmpeg] NVENC unsupported by the primary build on this driver — using ${bin}`);
+      }
+      _nvencBinary = bin;
+      return _nvencBinary;
+    }
+  }
+  _nvencBinary = null;
+  return _nvencBinary;
+}
+
 // Count NVIDIA GPUs by device node (/dev/nvidia0, /dev/nvidia1, …). This deliberately does
 // NOT use nvidia-smi/NVML — that management layer frequently fails to initialise inside
 // containers (e.g. "NVML: Unknown Error") even when CUDA/NVENC encoding works fine, since
@@ -31,17 +71,11 @@ export function getGpuCount() {
 
 // Cached NVENC availability — probed once at first use
 let _nvencAvailable = null;
+// NVENC counts as available if *either* build can open the encoder, so a driver too old for
+// the current FFmpeg no longer forces the whole node onto CPU.
 export async function checkNvencAvailable() {
   if (_nvencAvailable !== null) return _nvencAvailable;
-  try {
-    await execFileAsync(FFMPEG, [
-      '-hide_banner', '-f', 'lavfi', '-i', 'nullsrc=s=320x240:d=0.1',
-      '-frames:v', '1', '-c:v', 'hevc_nvenc', '-f', 'null', '-'
-    ], { timeout: 10000 });
-    _nvencAvailable = true;
-  } catch {
-    _nvencAvailable = false;
-  }
+  _nvencAvailable = (await resolveNvencBinary()) !== null;
   return _nvencAvailable;
 }
 
@@ -300,8 +334,12 @@ export async function encodeFile({ input, output, codec, preset, speed, crf, use
 
   const STDERR_LIMIT = 10 * 1024 * 1024; // 10 MB cap
 
+  // GPU jobs run on whichever build this host's driver can actually drive; CPU jobs always
+  // use the current one, which has no driver constraint.
+  const binary = useCuda ? (await resolveNvencBinary()) || FFMPEG : FFMPEG;
+
   return new Promise((resolve, reject) => {
-    const proc = spawn(FFMPEG, args);
+    const proc = spawn(binary, args);
     if (jobId) activeEncodes.set(jobId, proc.pid);
     let duration = 0;
     let stderrBuf = '';
