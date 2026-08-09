@@ -106,7 +106,7 @@ async function waitForFileFree(filePath, job, { maxWaitMs = 300_000, pollMs = 15
  * put the new file in place first and remove the original only once that has succeeded. An
  * interruption then leaves both files (recoverable) rather than neither.
  */
-async function placeEncodedFile(tempPath, originalPath, encodeExt, job) {
+export async function placeEncodedFile(tempPath, originalPath, encodeExt, job) {
   const origExt = extname(originalPath);
   const sameContainer = origExt.toLowerCase() === encodeExt.toLowerCase();
   const targetPath = sameContainer
