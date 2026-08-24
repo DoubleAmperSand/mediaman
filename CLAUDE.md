@@ -31,7 +31,7 @@ Any file you write there is immediately visible in all other projects' container
 /home/dev/.bashrc            ← NEVER modify this; it runs in every container
 /home/dev/bin/cc             ← NEVER modify this; it is managed by DevDock
 /home/dev/bin/git-credential-vault ← NEVER modify; breaks git push in EVERY container
-/home/dev/.config/bos-vault/ ← NEVER modify; holds the shared vault key
+/home/dev/.config/devdock-git/ ← NEVER modify; holds the git credential key
 /usr/local/bin/cc            ← NEVER modify this; it is managed by DevDock
 /etc/supervisor/supervisord.conf ← NEVER modify this; it is managed by DevDock
 ```
@@ -94,7 +94,7 @@ git commit -m "describe what changed"
 git push
 ```
 
-Credentials come from a git credential helper that fetches the token from the BOS Vault
+Credentials come from a git credential helper that fetches the token from DevDock
 at push time, so no token is stored in this container. You do not need to find, supply,
 or configure one.
 
@@ -106,7 +106,7 @@ or configure one.
   `https://github.com/<owner>/<repo>.git` — never `https://user:token@github.com/...`.
 - **Never run `git config credential.helper store`** and never create `~/.git-credentials`.
   That would write a token to disk, which this setup deliberately avoids.
-- **Never modify `/home/dev/bin/git-credential-vault` or `/home/dev/.config/bos-vault/`** —
+- **Never modify `/home/dev/bin/git-credential-vault` or `/home/dev/.config/devdock-git/`** —
   these are shared across every container and managed by DevDock.
 - If a push fails with an authentication error, **report it rather than working around it**.
   Do not embed a token to get past it.
