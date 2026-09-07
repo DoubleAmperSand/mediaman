@@ -1,0 +1,26 @@
+Security audit findings for mediaman (6):
+
+[HIGH] Worker control HTTP server is unauthenticated and bound to 0.0.0.0 (remote pause/stop/reconfigure)
+  file: worker/src/index.js:702-802:788-796 (/api/command), 728-744 (/api/config), 746-782 (/api/pair,/api/unpair)
+  fix: Require the paired worker token (or the shared worker secret) on all state-changing control endpoints, and bind the control server to 127.0.0.1 unless remote control is explicitly needed. At minimum protect /api/command, /api/config, /api/pair and /api/unpair with an auth check against cfg.workerToken.
+
+[HIGH] Committed .env with real JWT_SECRET and default admin credentials
+  file: server/.env:3-5:3-5
+  fix: Remove server/.env from the repository, rotate the JWT_SECRET, add .env to .gitignore, and require ADMIN_PASSWORD to be set to a non-default value at startup (refuse to boot with 'changeme'). Treat the leaked secret as compromised.
+
+[MEDIUM] Unauthenticated worker registration when no worker secret is configured (worker takeover / DoS)
+  file: server/src/lib/auth.js:42-51:44-47
+  fix: Never default-allow when the secret is unset — refuse registration and log instead. Do not expose an endpoint that deletes the only worker secret without immediately regenerating one. Do not let a registration delete other workers purely on a matching name.
+
+[MEDIUM] SSRF via attacker-controlled worker control_url in POST /api/workers/:id/command
+  file: server/src/api/workers.js:73-105:85-90
+  fix: Validate control_url against an allowlist (private worker subnet only), reject non-http(s) schemes and link-local/metadata addresses, and require authenticated, secret-verified registration before a control_url is honored.
+
+[MEDIUM] Unauthenticated, brute-forceable 6-digit worker pairing code yields a worker token
+  file: server/src/api/workers.js:122-141:122-129
+  fix: Use a crypto-random, longer code (or a high-entropy token), add strict rate limiting / attempt caps per IP and per code, and invalidate after a few failures. Consider requiring the pairing request itself to carry the login session that generated the code.
+
+[LOW] Default-open webhook endpoints trigger filesystem scans and encode jobs on attacker-chosen paths
+  file: server/src/api/webhooks.js:14-65:16 (no secret => open), 32-37 / 54-59
+  fix: Require a webhook secret by default (auto-generate like the worker secret) and reject requests when unset rather than allowing. Constrain accepted paths to configured library roots and rate-limit the endpoints.
+
