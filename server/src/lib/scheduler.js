@@ -6,6 +6,7 @@
  */
 
 import { basename, extname } from 'path';
+import { findConflictingJob } from './job-guard.js';
 import { statSync } from 'fs';
 import db from '../db/index.js';
 import { probeFile } from './ffmpeg.js';
@@ -191,6 +192,14 @@ async function probeAndProcess(filePath) {
         speed:     getSetting('encode_speed', 'medium'),
         gpu:       getSetting('encode_gpu',   'auto')
       };
+
+      // The file may already be queued or encoding — from a manual click, an earlier
+      // auto-encode, or a workflow. A second job would race the first over the same file.
+      const clash = findConflictingJob(filePath, row.id);
+      if (clash) {
+        console.log(`[scheduler] Auto-encode skipped, ${clash.type} job ${clash.status}: ${basename(filePath)}`);
+        return;
+      }
 
       const jobId  = `auto-encode-${row.id}-${Date.now()}`;
       const jobData = { mediaId: row.id, filePath, ...encodeDefaults };

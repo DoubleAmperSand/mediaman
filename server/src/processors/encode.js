@@ -5,6 +5,7 @@ import { encodeFile, verifyFile, checkNvencAvailable, getGpuCount } from '../lib
 import { notifyPlex } from '../lib/plex.js';
 import { acquireTransferSlot } from '../lib/transfer-lock.js';
 import db from '../db/index.js';
+import { isCancelled } from '../lib/job-cancel.js';
 
 const CODEC_EXT = { h265: '.mkv', av1: '.mkv', h264: '.mp4' };
 
@@ -205,6 +206,21 @@ export default async function encodeProcessor(job) {
   }
 }
 
+
+// Cancelling a job kills its FFmpeg process — but an encode spends long stretches outside
+// FFmpeg, copying tens of gigabytes to and from the NAS, where there is no process to kill.
+// Without these checks a cancelled job ran happily to completion and replaced the file
+// anyway. The check immediately before the swap is the important one: it is the last moment
+// at which the original is still intact.
+async function abortIfCancelled(job, stage) {
+  if (!job?.id) return;
+  if (!(await isCancelled(job.id))) return;
+  console.log(`[encode] job ${job.id} cancelled during ${stage} — original left untouched`);
+  const err = new Error('Cancelled by user');
+  err.cancelled = true;
+  throw err;
+}
+
 // ── Mode 1: Local copy (remote worker nodes) ────────────────────────────────
 // Copies file locally, encodes + verifies locally, copies result back, then swaps.
 async function encodeWithLocalCopy(job, { mediaId, filePath, codec, crf, preset, speed, useCuda, gpu, name, encodeExt, tempBase, gpuFallback }) {
@@ -227,6 +243,7 @@ async function encodeWithLocalCopy(job, { mediaId, filePath, codec, crf, preset,
       await releaseIn();
     }
     await job.updateProgress(4);
+    await abortIfCancelled(job, 'copy-in');
 
     // Stage 2: Encode locally (4 → 78%)
     await encodeFile({
@@ -267,6 +284,8 @@ async function encodeWithLocalCopy(job, { mediaId, filePath, codec, crf, preset,
       throw new Error(`Encoded output was written to NAS but is empty — aborting swap. Original is untouched.`);
     }
     await job.updateProgress(95);
+
+    await abortIfCancelled(job, 'pre-swap');
 
     // Stage 5: Wait for file to be free, then atomically replace original (95 → 100%)
     // rename() on Linux atomically replaces the target — no window where the file is absent.
@@ -324,6 +343,8 @@ async function encodeInPlace(job, { mediaId, filePath, codec, crf, preset, speed
       );
     }
     await job.updateProgress(95);
+
+    await abortIfCancelled(job, 'pre-swap');
 
     // Stage 3: Atomically replace original (95 → 100%)
     // Verify temp output is non-empty before doing anything destructive

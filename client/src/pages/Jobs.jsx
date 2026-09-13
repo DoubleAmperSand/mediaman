@@ -132,7 +132,7 @@ export default function Jobs() {
   async function cancelJob(id) {
     try {
       await jobsApi.cancel(id);
-      setJobs(prev => prev.map(j => j.id === id ? { ...j, status: 'failed', error: 'Cancelled by user' } : j));
+      setJobs(prev => prev.map(j => j.id === id ? { ...j, status: 'cancelled', error: 'Cancelled by user' } : j));
     } catch (err) {
       setJobs(prev => prev.map(j => j.id === id ? { ...j, error: err.response?.data?.error || 'Cancel failed' } : j));
     }
@@ -152,7 +152,7 @@ export default function Jobs() {
 
   const active   = jobs.filter(j => j.status === 'active');
   const pending  = jobs.filter(j => j.status === 'pending');
-  const done     = jobs.filter(j => (j.status === 'completed' || j.status === 'failed') && !workflowJobIds.has(j.id));
+  const done     = jobs.filter(j => ['completed', 'failed', 'cancelled'].includes(j.status) && !workflowJobIds.has(j.id));
 
   const TAB_COUNTS = {
     active:  active.length + pending.length,
@@ -338,6 +338,7 @@ function WorkflowRunCard({ run }) {
               const stepStatus =
                 job.status === 'completed' ? <CheckCircle2 size={13} className="text-green-400" /> :
                 job.status === 'failed'    ? <XCircle size={13} className="text-red-400" /> :
+                job.status === 'cancelled' ? <XCircle size={13} className="text-slate-400" /> :
                 job.status === 'active'    ? <Loader2 size={13} className="text-indigo-400 animate-spin" /> :
                                              <Clock size={13} className="text-amber-400" />;
 
@@ -352,7 +353,7 @@ function WorkflowRunCard({ run }) {
                       </span>
                       <span className="text-text-muted text-xs capitalize">{job.status}</span>
                     </div>
-                    {job.status === 'failed' && job.error && (
+                    {['failed', 'cancelled'].includes(job.status) && job.error && (
                       <p className="mt-1 text-red-400 text-xs truncate">{job.error}</p>
                     )}
                   </div>
@@ -458,7 +459,7 @@ function JobCard({ job, onCancel, onRetry, compact }) {
           )}
 
           {/* Error */}
-          {job.status === 'failed' && job.error && (
+          {['failed', 'cancelled'].includes(job.status) && job.error && (
             <p className="mt-1.5 text-red-400 text-xs bg-red-500/10 rounded px-2 py-1 border border-red-500/20 truncate">{job.error}</p>
           )}
 
@@ -470,7 +471,7 @@ function JobCard({ job, onCancel, onRetry, compact }) {
 
         {/* Action buttons */}
         <div className="flex items-center gap-1 flex-shrink-0">
-          {job.status === 'failed' && onRetry && (
+          {['failed', 'cancelled'].includes(job.status) && onRetry && (
             <button
               onClick={() => onRetry(job.id)}
               title="Retry job"

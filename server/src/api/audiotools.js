@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { v4 as uuidv4 } from 'uuid';
 import db from '../db/index.js';
 import { audioPatchQueue, audioSyncQueue } from '../jobs/queues.js';
+import { blockIfConflicting, findConflictingJob } from '../lib/job-guard.js';
 
 const router = Router();
 
@@ -117,7 +118,7 @@ router.post('/apply-bulk', async (req, res) => {
   const rows = db.prepare(sql).all(...params);
 
   const jobStmt = db.prepare('INSERT OR REPLACE INTO jobs (id, type, status, data) VALUES (?, ?, ?, ?)');
-  let queued = 0;
+  let queued = 0, skipped = 0;
 
   const queueAll = db.transaction(async () => {
     for (const row of rows) {
@@ -141,6 +142,9 @@ router.post('/apply-bulk', async (req, res) => {
       }
 
       if (toPath.length === 0) continue;
+      // Another job is already rewriting this file — queueing a second one would have the
+      // two race to rename their output over the same original.
+      if (findConflictingJob(row.path, row.id)) { skipped++; continue; }
 
       const jobId = uuidv4();
       const data  = { mediaId: row.id, filePath: row.path, tracks: toPath, replaceOriginal };
@@ -152,7 +156,7 @@ router.post('/apply-bulk', async (req, res) => {
   });
 
   await queueAll();
-  res.json({ queued });
+  res.json({ queued, skipped });
 });
 
 // POST /api/audiotools/apply-single  — patch one file directly
@@ -162,6 +166,8 @@ router.post('/apply-single', async (req, res) => {
 
   const media = db.prepare('SELECT * FROM media_files WHERE id = ?').get(mediaId);
   if (!media) return res.status(404).json({ error: 'Not found' });
+
+  if (blockIfConflicting(req, res, { type: 'audio-patch', filePath: media.path, mediaId })) return;
 
   const jobId = uuidv4();
   const data  = { mediaId, filePath: media.path, tracks, replaceOriginal };
@@ -180,6 +186,8 @@ router.post('/fix-sync', async (req, res) => {
 
   const media = db.prepare('SELECT * FROM media_files WHERE id = ?').get(mediaId);
   if (!media) return res.status(404).json({ error: 'Not found' });
+
+  if (blockIfConflicting(req, res, { type: 'audio-sync', filePath: media.path, mediaId })) return;
 
   const jobId = uuidv4();
   const data  = { mediaId, filePath: media.path };
@@ -200,9 +208,10 @@ router.post('/fix-sync-all', async (req, res) => {
 
   const rows = db.prepare(sql).all(...params);
   const jobStmt = db.prepare('INSERT OR REPLACE INTO jobs (id, type, status, data) VALUES (?, ?, ?, ?)');
-  let queued = 0;
+  let queued = 0, skipped = 0;
 
   for (const row of rows) {
+    if (findConflictingJob(row.path, row.id)) { skipped++; continue; }
     const jobId = uuidv4();
     const data  = { mediaId: row.id, filePath: row.path };
     await audioSyncQueue.add('audio-sync', data, { jobId });
@@ -210,7 +219,7 @@ router.post('/fix-sync-all', async (req, res) => {
     queued++;
   }
 
-  res.json({ queued });
+  res.json({ queued, skipped });
 });
 
 export default router;

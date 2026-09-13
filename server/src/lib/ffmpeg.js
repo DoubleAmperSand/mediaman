@@ -3,6 +3,7 @@ import { promisify } from 'util';
 import { existsSync, readdirSync, readFileSync, unlinkSync } from 'fs';
 import { extname, dirname, basename, join } from 'path';
 import { tmpdir } from 'os';
+import { listenForCancellations } from './job-cancel.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -200,6 +201,23 @@ export async function probeFile(filePath) {
 // jobId → ffmpeg pid, so the cancel endpoint can kill the process
 export const activeEncodes = new Map();
 
+// Both the server and each remote worker load this module, so each one listens on the same
+// channel and kills the job only if the pid is its own. That is what makes Cancel work on a
+// job running on a different machine.
+//
+// Subscribed on first use rather than at import: opening a Redis connection as a side effect
+// of importing would leave any one-off script that touches this module hanging with an open
+// socket instead of exiting.
+let _cancelListenerStarted = false;
+function ensureCancelListener() {
+  if (_cancelListenerStarted) return;
+  _cancelListenerStarted = true;
+  listenForCancellations(
+    (jobId) => activeEncodes.get(jobId),
+    (jobId) => activeEncodes.delete(jobId)
+  );
+}
+
 const NVENC_TO_CPU = { p1:'ultrafast', p2:'superfast', p3:'veryfast', p4:'medium', p5:'slow', p6:'slower', p7:'veryslow' };
 const CPU_TO_NVENC = { ultrafast:'p1', superfast:'p2', veryfast:'p3', faster:'p4', fast:'p4', medium:'p4', slow:'p5', slower:'p6', veryslow:'p7' };
 
@@ -340,7 +358,7 @@ export async function encodeFile({ input, output, codec, preset, speed, crf, use
 
   return new Promise((resolve, reject) => {
     const proc = spawn(binary, args);
-    if (jobId) activeEncodes.set(jobId, proc.pid);
+    if (jobId) { activeEncodes.set(jobId, proc.pid); ensureCancelListener(); }
     let duration = 0;
     let stderrBuf = '';
 

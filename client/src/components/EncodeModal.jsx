@@ -46,6 +46,7 @@ export default function EncodeModal({ files, onClose, onQueued }) {
   const [gpu, setGpu] = useState('0');
   const [estimate, setEstimate] = useState(null);
   const [loadingEst, setLoadingEst] = useState(false);
+  const [skipped, setSkipped] = useState(0);
   const [queuing, setQueuing] = useState(false);
   const [done, setDone] = useState(false);
   const [error, setError] = useState('');
@@ -82,11 +83,31 @@ export default function EncodeModal({ files, onClose, onQueued }) {
     setQueuing(true);
     setError('');
     try {
+      const conflicts = [];
+      let queued = 0;
       for (const file of files) {
-        await jobsApi.encode({ mediaId: file.id, codec, crf, useCuda, container, speed, gpu: useCuda ? gpu : undefined });
+        try {
+          await jobsApi.encode({ mediaId: file.id, codec, crf, useCuda, container, speed, gpu: useCuda ? gpu : undefined });
+          queued++;
+        } catch (err) {
+          // 409 = this file is already queued or encoding. Skip it and carry on: one
+          // already-running file should not abandon the rest of the selection.
+          if (err.response?.status === 409) conflicts.push(file.filename || file.path);
+          else throw err;
+        }
+      }
+      if (conflicts.length && queued === 0) {
+        setError(files.length === 1
+          ? 'This file is already queued or encoding — check the Jobs page.'
+          : `All ${conflicts.length} selected files are already queued or encoding.`);
+        setQueuing(false);
+        return;
+      }
+      if (conflicts.length) {
+        setSkipped(conflicts.length);
       }
       setDone(true);
-      setTimeout(() => { onQueued?.(); onClose(); }, 1500);
+      setTimeout(() => { onQueued?.(); onClose(); }, conflicts.length ? 2600 : 1500);
     } catch (err) {
       setError(err.response?.data?.error || err.message);
       setQueuing(false);
@@ -263,7 +284,7 @@ export default function EncodeModal({ files, onClose, onQueued }) {
               )}
             >
               {done
-                ? <><CheckCircle2 size={15} /> Queued!</>
+                ? <><CheckCircle2 size={15} /> {skipped ? `Queued — ${skipped} already running` : 'Queued!'}</>
                 : queuing
                   ? 'Queuing…'
                   : <><Cpu size={15} /> Queue {isBatch ? `${files.length} Encodes` : 'Encode'}</>

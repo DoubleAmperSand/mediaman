@@ -39,6 +39,8 @@ import { initScheduler } from './lib/scheduler.js';
 import { startDiscoveryBroadcast } from './lib/discovery.js';
 import { advanceWorkflowOnJobComplete, failWorkflowOnJobFailed } from './lib/workflow-engine.js';
 import { workerLabel } from './lib/worker-label.js';
+// Job types that rewrite the media file itself, and so invalidate its library row.
+import { FILE_MUTATING_JOBS } from './lib/job-guard.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3001;
@@ -216,11 +218,7 @@ async function resolveProcessedBy(type, jobId) {
   }
 }
 
-// Job types that rewrite the media file itself, and so invalidate its library row.
-const FILE_MUTATING_JOBS = new Set([
-  'encode', 'audio-remove', 'subtitle-remove', 'subtitle-burn',
-  'track-remove', 'audio-patch', 'audio-sync'
-]);
+
 
 // BullMQ → Socket.io bridge
 function bridgeQueueEvents(events, type) {
@@ -260,12 +258,22 @@ function bridgeQueueEvents(events, type) {
   });
 
   events.on('failed', ({ jobId, failedReason }) => {
-    db.prepare(`UPDATE jobs SET status = 'failed', error = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
-      .run(failedReason, jobId);
-    io.emit('job:failed', { jobId, type, error: failedReason });
+    // Cancelling kills FFmpeg, which makes the job fail moments later. That is the expected
+    // path, not a fault: keep the 'cancelled' status and its message rather than overwriting
+    // them with whatever FFmpeg printed as it died, and don't raise a failure alert for
+    // something the user asked for.
+    const prior = db.prepare('SELECT status, data FROM jobs WHERE id = ?').get(jobId);
+    const wasCancelled = prior?.status === 'cancelled';
 
-    const jobRow = db.prepare('SELECT data FROM jobs WHERE id = ?').get(jobId);
-    const jobData = jobRow ? JSON.parse(jobRow.data) : {};
+    if (!wasCancelled) {
+      db.prepare(`UPDATE jobs SET status = 'failed', error = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
+        .run(failedReason, jobId);
+    }
+    io.emit('job:failed', { jobId, type, error: wasCancelled ? 'Cancelled by user' : failedReason });
+
+    const jobData = prior?.data ? JSON.parse(prior.data) : {};
+
+    if (wasCancelled) { failWorkflowOnJobFailed(jobId); return; }
 
     if (type === 'encode') notify('encode_fail', { ...jobData, error: failedReason });
     else if (type === 'verify') notify('verify_fail', { ...jobData, error: failedReason });

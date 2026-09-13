@@ -6,6 +6,8 @@ import db from '../db/index.js';
 import { encodeQueue, verifyQueue, scanQueue, audioRemoveQueue, subtitleExtQueue, foreignScanQueue, subtitleBurnQueue, subtitleRemoveQueue, trackRemoveQueue, audioSyncQueue, getQueueStats } from '../jobs/queues.js';
 import { activeEncodes } from '../lib/ffmpeg.js';
 import { workerLabel } from '../lib/worker-label.js';
+import { blockIfConflicting, findConflictingJob } from '../lib/job-guard.js';
+import { requestCancel, clearCancel } from '../lib/job-cancel.js';
 
 const router = Router();
 
@@ -84,13 +86,21 @@ router.get('/:id', (req, res) => {
 router.post('/:id/retry', async (req, res) => {
   const job = db.prepare('SELECT * FROM jobs WHERE id = ?').get(req.params.id);
   if (!job) return res.status(404).json({ error: 'Not found' });
-  if (job.status !== 'failed') return res.status(400).json({ error: 'Only failed jobs can be retried' });
+  if (!['failed', 'cancelled'].includes(job.status)) {
+    return res.status(400).json({ error: 'Only failed or cancelled jobs can be retried' });
+  }
+  {
+    const d = JSON.parse(job.data || '{}');
+    if (blockIfConflicting(req, res, { type: job.type, filePath: d.filePath, mediaId: d.mediaId })) return;
+  }
 
   const queueMap = { encode: encodeQueue, verify: verifyQueue, scan: scanQueue, 'audio-remove': audioRemoveQueue, 'subtitle-extract': subtitleExtQueue, 'foreign-scan': foreignScanQueue, 'subtitle-burn': subtitleBurnQueue, 'subtitle-remove': subtitleRemoveQueue, 'track-remove': trackRemoveQueue, 'audio-sync': audioSyncQueue };
   const q = queueMap[job.type];
   if (!q) return res.status(400).json({ error: `Unknown job type: ${job.type}` });
 
   try {
+    // Drop any cancellation flag first, or the retried job aborts instantly on the stale one.
+    await clearCancel(job.id);
     const data = JSON.parse(job.data || '{}');
     const bullJob = await q.getJob(job.id);
     if (bullJob) {
@@ -112,25 +122,36 @@ router.delete('/:id', async (req, res) => {
     return res.status(400).json({ error: 'Only pending, active, or failed jobs can be cancelled' });
   }
   try {
-    // Kill FFmpeg process if this is an active encode
+    // Kill the FFmpeg process. If this job is running on a remote worker its pid is not in
+    // our map, so also broadcast the cancel — the box that owns the pid kills it.
     const ffmpegPid = activeEncodes.get(req.params.id);
     if (ffmpegPid) {
       try { process.kill(ffmpegPid, 'SIGKILL'); } catch (_) {}
       activeEncodes.delete(req.params.id);
     }
+    await requestCancel(req.params.id);
 
     const queueMap = { encode: encodeQueue, verify: verifyQueue, scan: scanQueue, 'audio-remove': audioRemoveQueue, 'subtitle-extract': subtitleExtQueue, 'foreign-scan': foreignScanQueue, 'subtitle-burn': subtitleBurnQueue, 'subtitle-remove': subtitleRemoveQueue, 'track-remove': trackRemoveQueue, 'audio-sync': audioSyncQueue };
     const q = queueMap[job.type];
     if (q) {
-      const j = await q.getJob(req.params.id);
-      if (j) {
-        if (job.status === 'active') await j.moveToFailed(new Error('Cancelled by user'), true);
-        else await j.remove();
+      try {
+        const j = await q.getJob(req.params.id);
+        if (j) {
+          // An active job is lock-held by the worker running it, so we cannot move it to
+          // failed from here — attempting it threw, and the 500 was why Cancel looked dead.
+          // Killing FFmpeg above makes the processor throw, and BullMQ fails the job itself.
+          if (job.status !== 'active') await j.remove();
+        }
+      } catch (err) {
+        // Queue bookkeeping is best-effort: the DB row below is the source of truth for the
+        // UI, and a stalled BullMQ entry gets reconciled at startup.
+        console.warn(`[cancel] queue cleanup for ${req.params.id} failed:`, err.message);
       }
     }
-    db.prepare("UPDATE jobs SET status='failed', error='Cancelled by user', updated_at=CURRENT_TIMESTAMP WHERE id=?").run(req.params.id);
-    res.json({ ok: true });
+    db.prepare("UPDATE jobs SET status='cancelled', error='Cancelled by user', updated_at=CURRENT_TIMESTAMP WHERE id=?").run(req.params.id);
+    res.json({ ok: true, cancelled: req.params.id });
   } catch (err) {
+    console.error(`[cancel] ${req.params.id}:`, err);
     res.status(500).json({ error: err.message });
   }
 });
@@ -141,6 +162,8 @@ router.post('/encode', async (req, res) => {
 
   const media = db.prepare('SELECT * FROM media_files WHERE id = ?').get(mediaId);
   if (!media) return res.status(404).json({ error: 'Media not found' });
+
+  if (blockIfConflicting(req, res, { type: 'encode', filePath: media.path, mediaId })) return;
 
   const jobId = uuidv4();
   const data = { mediaId, filePath: media.path, codec, crf, preset, useCuda, container, speed, gpu };
@@ -197,6 +220,8 @@ router.post('/audio-remove', async (req, res) => {
 
   const media = db.prepare('SELECT * FROM media_files WHERE id = ?').get(mediaId);
   if (!media) return res.status(404).json({ error: 'Media not found' });
+
+  if (blockIfConflicting(req, res, { type: 'audio-remove', filePath: media.path, mediaId })) return;
 
   const jobId = uuidv4();
   const data = { mediaId, filePath: media.path, trackIndex: idx };
@@ -267,6 +292,8 @@ router.post('/subtitle-burn', async (req, res) => {
     }
   }
 
+  if (blockIfConflicting(req, res, { type: 'subtitle-burn', filePath: media.path, mediaId })) return;
+
   const jobId = uuidv4();
   const data  = { mediaId, filePath: media.path, codec, crf, useCuda, replaceOriginal, existingSrtPath };
 
@@ -285,6 +312,8 @@ router.post('/subtitle-remove', async (req, res) => {
 
   const media = db.prepare('SELECT * FROM media_files WHERE id = ?').get(mediaId);
   if (!media) return res.status(404).json({ error: 'Media not found' });
+
+  if (blockIfConflicting(req, res, { type: 'subtitle-remove', filePath: media.path, mediaId })) return;
 
   const jobId = uuidv4();
   const data  = { mediaId, filePath: media.path, trackIndex: idx };
@@ -307,6 +336,8 @@ router.post('/track-remove', async (req, res) => {
 
   const media = db.prepare('SELECT * FROM media_files WHERE id = ?').get(mediaId);
   if (!media) return res.status(404).json({ error: 'Media not found' });
+
+  if (blockIfConflicting(req, res, { type: 'track-remove', filePath: media.path, mediaId })) return;
 
   const jobId = uuidv4();
   const data = {
