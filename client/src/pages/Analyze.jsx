@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Cpu, AlertTriangle, CheckCircle2, TrendingDown, Volume2, RefreshCw, Zap, Languages } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Cpu, AlertTriangle, CheckCircle2, TrendingDown, Volume2, RefreshCw, Zap, Languages, X } from 'lucide-react';
 import { PieChart, Pie, Cell, Tooltip as RechartsTooltip, ResponsiveContainer, Legend } from 'recharts';
 import { media as mediaApi, jobs as jobsApi } from '../lib/api.js';
 import { useJobComplete } from '../hooks/useJobEvents.js';
@@ -50,6 +50,8 @@ export default function Analyze() {
   const [tab, setTab] = useState('candidates');
   const [encodeFiles, setEncodeFiles] = useState(null);
   const [detailMedia, setDetailMedia] = useState(null);
+  const [selected, setSelected] = useState(() => new Set());
+  const lastClickedRef = useRef(null); // anchor for shift-click range selection
 
   function fetchReport() {
     setLoading(true);
@@ -62,8 +64,51 @@ export default function Analyze() {
   useEffect(() => { fetchReport(); }, []);
   useJobComplete(['scan', 'encode'], fetchReport);
 
+  // The report refreshes after every scan and encode; drop any selected ids that no longer
+  // appear so a stale selection can't queue a file that was just encoded.
+  useEffect(() => {
+    if (!report?.candidates) return;
+    const live = new Set(report.candidates.map(c => c.id));
+    setSelected(prev => {
+      const next = new Set([...prev].filter(id => live.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [report]);
+
   function encodeFile(row) { setEncodeFiles([row]); }
   function encodeAll() { if (report?.candidates?.length) setEncodeFiles(report.candidates); }
+  function encodeSelected() {
+    const rows = (report?.candidates || []).filter(c => selected.has(c.id));
+    if (rows.length) setEncodeFiles(rows);
+  }
+
+  function toggleRow(row, index, shiftKey) {
+    setSelected(prev => {
+      const next = new Set(prev);
+      const anchor = lastClickedRef.current;
+      if (shiftKey && anchor != null && anchor !== index) {
+        // Shift-click selects the whole range from the last clicked row.
+        const [a, b] = anchor < index ? [anchor, index] : [index, anchor];
+        const turnOn = !prev.has(row.id);
+        for (let i = a; i <= b; i++) {
+          const id = report.candidates[i]?.id;
+          if (id == null) continue;
+          if (turnOn) next.add(id); else next.delete(id);
+        }
+      } else if (next.has(row.id)) {
+        next.delete(row.id);
+      } else {
+        next.add(row.id);
+      }
+      return next;
+    });
+    lastClickedRef.current = index;
+  }
+
+  function toggleAll() {
+    const all = report?.candidates || [];
+    setSelected(prev => prev.size === all.length ? new Set() : new Set(all.map(c => c.id)));
+  }
 
   if (loading) {
     return (
@@ -204,13 +249,34 @@ export default function Analyze() {
             ))}
           </div>
           {tab === 'candidates' && candidates.length > 0 && (
-            <button
-              onClick={encodeAll}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium rounded transition-colors"
-            >
-              <Cpu size={12} />
-              Encode All
-            </button>
+            selected.size > 0 ? (
+              <div className="flex items-center gap-2">
+                <span className="text-text-secondary text-xs">{selected.size} of {candidates.length} selected</span>
+                <button
+                  onClick={() => setSelected(new Set())}
+                  className="flex items-center gap-1 px-2.5 py-1.5 text-text-secondary hover:text-text-primary text-xs font-medium rounded transition-colors"
+                  title="Clear selection"
+                >
+                  <X size={12} />
+                  Clear
+                </button>
+                <button
+                  onClick={encodeSelected}
+                  className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium rounded transition-colors"
+                >
+                  <Cpu size={12} />
+                  Encode Selected ({selected.size})
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={encodeAll}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium rounded transition-colors"
+              >
+                <Cpu size={12} />
+                Encode All
+              </button>
+            )
           )}
         </div>
 
@@ -226,6 +292,16 @@ export default function Analyze() {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-border">
+                    <th className="w-10 px-4 py-3">
+                      <input
+                        type="checkbox"
+                        aria-label="Select all encode candidates"
+                        className="accent-indigo-500 cursor-pointer"
+                        checked={selected.size > 0 && selected.size === candidates.length}
+                        ref={el => { if (el) el.indeterminate = selected.size > 0 && selected.size < candidates.length; }}
+                        onChange={toggleAll}
+                      />
+                    </th>
                     <th className="text-left px-4 py-3 text-text-muted text-xs uppercase tracking-wider font-medium">File</th>
                     <th className="text-left px-4 py-3 text-text-muted text-xs uppercase tracking-wider font-medium">Resolution</th>
                     <th className="text-left px-4 py-3 text-text-muted text-xs uppercase tracking-wider font-medium">Codec</th>
@@ -236,8 +312,25 @@ export default function Analyze() {
                   </tr>
                 </thead>
                 <tbody>
-                  {candidates.map(row => (
-                    <tr key={row.id} className="border-b border-border/50 hover:bg-surface-700/40 transition-colors">
+                  {candidates.map((row, index) => (
+                    <tr
+                      key={row.id}
+                      onClick={(e) => toggleRow(row, index, e.shiftKey)}
+                      className={cn(
+                        'border-b border-border/50 transition-colors cursor-pointer select-none',
+                        selected.has(row.id) ? 'bg-indigo-500/10 hover:bg-indigo-500/15' : 'hover:bg-surface-700/40'
+                      )}
+                    >
+                      <td className="px-4 py-3" onClick={e => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${row.filename}`}
+                          className="accent-indigo-500 cursor-pointer"
+                          checked={selected.has(row.id)}
+                          onChange={() => {}}
+                          onClick={(e) => toggleRow(row, index, e.shiftKey)}
+                        />
+                      </td>
                       <td className="px-4 py-3 max-w-xs">
                         <p className="text-text-primary text-sm font-medium truncate" title={row.filename}>{row.filename}</p>
                       </td>
@@ -269,7 +362,7 @@ export default function Analyze() {
                           ))}
                         </div>
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="px-4 py-3" onClick={e => e.stopPropagation()}>
                         <button
                           onClick={() => encodeFile(row)}
                           className="flex items-center gap-1 px-2.5 py-1.5 bg-indigo-600/20 hover:bg-indigo-600/40 text-indigo-300 rounded text-xs font-medium transition-colors"
@@ -386,7 +479,7 @@ export default function Analyze() {
         <EncodeModal
           files={encodeFiles}
           onClose={() => setEncodeFiles(null)}
-          onQueued={() => setEncodeFiles(null)}
+          onQueued={() => { setEncodeFiles(null); setSelected(new Set()); }}
         />
       )}
 
