@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { cn } from '../lib/utils.js';
 import { useAuth } from '../contexts/AuthContext.jsx';
+import { useActiveJobCount } from '../hooks/useJobEvents.js';
 
 const mainNav = [
   { to: '/',           icon: LayoutDashboard, label: 'Dashboard'  },
@@ -25,7 +26,7 @@ const toolsNav = [
 
 const TOOL_PATHS = toolsNav.map(t => t.to);
 
-function NavItem({ to, icon: Icon, label, end }) {
+function NavItem({ to, icon: Icon, label, end, badge }) {
   return (
     <NavLink
       to={to}
@@ -40,7 +41,16 @@ function NavItem({ to, icon: Icon, label, end }) {
       {({ isActive }) => (
         <>
           <Icon size={17} className={isActive ? 'text-indigo-400' : ''} />
-          {label}
+          <span className="flex-1">{label}</span>
+          {badge > 0 && (
+            <span
+              className="min-w-[1.25rem] h-5 px-1.5 flex items-center justify-center rounded-full bg-indigo-500 text-white text-[11px] font-semibold leading-none tabular-nums"
+              title={`${badge} job${badge === 1 ? '' : 's'} running`}
+              aria-label={`${badge} running`}
+            >
+              {badge > 99 ? '99+' : badge}
+            </span>
+          )}
         </>
       )}
     </NavLink>
@@ -52,6 +62,7 @@ export default function Sidebar() {
   const { logout } = useAuth();
   const toolsActive = TOOL_PATHS.some(p => location.pathname.startsWith(p));
   const [toolsOpen, setToolsOpen] = useState(toolsActive);
+  const activeJobs = useActiveJobCount();
 
   return (
     <aside className="fixed left-0 top-0 h-screen h-[100dvh] w-56 bg-surface-950 border-r border-border flex flex-col z-20">
@@ -67,7 +78,7 @@ export default function Sidebar() {
       {/* Navigation */}
       <nav className="flex-1 px-2 py-4 space-y-0.5 overflow-y-auto">
         {mainNav.map(({ to, icon, label }) => (
-          <NavItem key={to} to={to} icon={icon} label={label} end={to === '/'} />
+          <NavItem key={to} to={to} icon={icon} label={label} end={to === '/'} badge={to === '/jobs' ? activeJobs : 0} />
         ))}
 
         {/* Tools group */}
