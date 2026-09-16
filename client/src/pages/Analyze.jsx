@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Cpu, AlertTriangle, CheckCircle2, TrendingDown, Volume2, RefreshCw, Zap, Languages, X } from 'lucide-react';
+import { Cpu, AlertTriangle, CheckCircle2, TrendingDown, Volume2, RefreshCw, Zap, Languages, X, Clock, Loader2 } from 'lucide-react';
 import { PieChart, Pie, Cell, Tooltip as RechartsTooltip, ResponsiveContainer, Legend } from 'recharts';
 import { media as mediaApi, jobs as jobsApi } from '../lib/api.js';
-import { useJobComplete } from '../hooks/useJobEvents.js';
+import { useJobComplete, useInFlightJobs } from '../hooks/useJobEvents.js';
 import StatCard from '../components/StatCard.jsx';
 import EncodeModal from '../components/EncodeModal.jsx';
 import MediaDetail from '../components/MediaDetail.jsx';
@@ -53,6 +53,9 @@ export default function Analyze() {
   const [selected, setSelected] = useState(() => new Set());
   const [candidateLimit, setCandidateLimit] = useState(100);
   const limitRef = useRef(100); // the socket handler below is registered once, so read the live value here
+  // Files already queued or encoding: shown in the list with a status, but not actionable.
+  const { inFlight, refresh: refreshInFlight } = useInFlightJobs('encode');
+  const isBusy = (id) => inFlight.has(id);
   const lastClickedRef = useRef(null); // anchor for shift-click range selection
 
   // Only the first load shows the spinner; refreshes after an encode or a "Show more"
@@ -81,15 +84,18 @@ export default function Analyze() {
     if (!report?.candidates) return;
     const live = new Set(report.candidates.map(c => c.id));
     setSelected(prev => {
-      const next = new Set([...prev].filter(id => live.has(id)));
+      const next = new Set([...prev].filter(id => live.has(id) && !inFlight.has(id)));
       return next.size === prev.size ? prev : next;
     });
-  }, [report]);
+  }, [report, inFlight]);
 
-  function encodeFile(row) { setEncodeFiles([row]); }
-  function encodeAll() { if (report?.candidates?.length) setEncodeFiles(report.candidates); }
+  function encodeFile(row) { if (!isBusy(row.id)) setEncodeFiles([row]); }
+  function encodeAll() {
+    const rows = (report?.candidates || []).filter(c => !isBusy(c.id));
+    if (rows.length) setEncodeFiles(rows);
+  }
   function encodeSelected() {
-    const rows = (report?.candidates || []).filter(c => selected.has(c.id));
+    const rows = (report?.candidates || []).filter(c => selected.has(c.id) && !isBusy(c.id));
     if (rows.length) setEncodeFiles(rows);
   }
 
@@ -103,7 +109,7 @@ export default function Analyze() {
         const turnOn = !prev.has(row.id);
         for (let i = a; i <= b; i++) {
           const id = report.candidates[i]?.id;
-          if (id == null) continue;
+          if (id == null || inFlight.has(id)) continue;
           if (turnOn) next.add(id); else next.delete(id);
         }
       } else if (next.has(row.id)) {
@@ -117,8 +123,8 @@ export default function Analyze() {
   }
 
   function toggleAll() {
-    const all = report?.candidates || [];
-    setSelected(prev => prev.size === all.length ? new Set() : new Set(all.map(c => c.id)));
+    const selectable = (report?.candidates || []).filter(c => !isBusy(c.id));
+    setSelected(prev => prev.size === selectable.length ? new Set() : new Set(selectable.map(c => c.id)));
   }
 
   if (loading) {
@@ -146,6 +152,8 @@ export default function Analyze() {
   // The list is capped server-side; the true count comes back separately.
   const candidateTotal = report.candidateTotal ?? candidates.length;
   const truncated = candidateTotal > candidates.length;
+  const selectable = candidates.filter(c => !isBusy(c.id));
+  const busyCount = candidates.length - selectable.length;
 
   return (
     <div className="p-6 space-y-6">
@@ -265,7 +273,7 @@ export default function Analyze() {
           {tab === 'candidates' && candidates.length > 0 && (
             selected.size > 0 ? (
               <div className="flex items-center gap-2">
-                <span className="text-text-secondary text-xs">{selected.size} of {candidates.length} selected</span>
+                <span className="text-text-secondary text-xs">{selected.size} of {selectable.length} selected</span>
                 <button
                   onClick={() => setSelected(new Set())}
                   className="flex items-center gap-1 px-2.5 py-1.5 text-text-secondary hover:text-text-primary text-xs font-medium rounded transition-colors"
@@ -285,10 +293,12 @@ export default function Analyze() {
             ) : (
               <button
                 onClick={encodeAll}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium rounded transition-colors"
+                disabled={selectable.length === 0}
+                title={selectable.length === 0 ? 'Everything shown is already queued or encoding' : undefined}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <Cpu size={12} />
-                {truncated ? `Encode All Shown (${candidates.length})` : 'Encode All'}
+                {truncated || busyCount > 0 ? `Encode All Shown (${selectable.length})` : 'Encode All'}
               </button>
             )
           )}
@@ -311,8 +321,9 @@ export default function Analyze() {
                         type="checkbox"
                         aria-label="Select all encode candidates"
                         className="accent-indigo-500 cursor-pointer"
-                        checked={selected.size > 0 && selected.size === candidates.length}
-                        ref={el => { if (el) el.indeterminate = selected.size > 0 && selected.size < candidates.length; }}
+                        checked={selected.size > 0 && selected.size === selectable.length}
+                        ref={el => { if (el) el.indeterminate = selected.size > 0 && selected.size < selectable.length; }}
+                        disabled={selectable.length === 0}
                         onChange={toggleAll}
                       />
                     </th>
@@ -326,21 +337,26 @@ export default function Analyze() {
                   </tr>
                 </thead>
                 <tbody>
-                  {candidates.map((row, index) => (
+                  {candidates.map((row, index) => {
+                    const job = inFlight.get(row.id);
+                    const busy = !!job;
+                    return (
                     <tr
                       key={row.id}
-                      onClick={(e) => toggleRow(row, index, e.shiftKey)}
+                      onClick={busy ? undefined : (e) => toggleRow(row, index, e.shiftKey)}
                       className={cn(
-                        'border-b border-border/50 transition-colors cursor-pointer select-none',
-                        selected.has(row.id) ? 'bg-indigo-500/10 hover:bg-indigo-500/15' : 'hover:bg-surface-700/40'
+                        'border-b border-border/50 transition-colors select-none',
+                        busy ? 'opacity-60' : 'cursor-pointer',
+                        !busy && selected.has(row.id) ? 'bg-indigo-500/10 hover:bg-indigo-500/15' : !busy ? 'hover:bg-surface-700/40' : ''
                       )}
                     >
                       <td className="px-4 py-3" onClick={e => e.stopPropagation()}>
                         <input
                           type="checkbox"
                           aria-label={`Select ${row.filename}`}
-                          className="accent-indigo-500 cursor-pointer"
-                          checked={selected.has(row.id)}
+                          className="accent-indigo-500 cursor-pointer disabled:cursor-not-allowed"
+                          checked={!busy && selected.has(row.id)}
+                          disabled={busy}
                           onChange={() => {}}
                           onClick={(e) => toggleRow(row, index, e.shiftKey)}
                         />
@@ -377,16 +393,29 @@ export default function Analyze() {
                         </div>
                       </td>
                       <td className="px-4 py-3" onClick={e => e.stopPropagation()}>
-                        <button
-                          onClick={() => encodeFile(row)}
-                          className="flex items-center gap-1 px-2.5 py-1.5 bg-indigo-600/20 hover:bg-indigo-600/40 text-indigo-300 rounded text-xs font-medium transition-colors"
-                        >
-                          <Cpu size={11} />
-                          Encode
-                        </button>
+                        {job?.status === 'active' ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-medium bg-indigo-500/15 text-indigo-300 tabular-nums" title="Encoding now">
+                            <Loader2 size={11} className="animate-spin" />
+                            Encoding {Math.round(job.progress || 0)}%
+                          </span>
+                        ) : job ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-medium bg-surface-700 text-text-secondary" title="Waiting in the queue">
+                            <Clock size={11} />
+                            Queued
+                          </span>
+                        ) : (
+                          <button
+                            onClick={() => encodeFile(row)}
+                            className="flex items-center gap-1 px-2.5 py-1.5 bg-indigo-600/20 hover:bg-indigo-600/40 text-indigo-300 rounded text-xs font-medium transition-colors"
+                          >
+                            <Cpu size={11} />
+                            Encode
+                          </button>
+                        )}
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             )}
@@ -509,7 +538,7 @@ export default function Analyze() {
         <EncodeModal
           files={encodeFiles}
           onClose={() => setEncodeFiles(null)}
-          onQueued={() => { setEncodeFiles(null); setSelected(new Set()); }}
+          onQueued={() => { setEncodeFiles(null); setSelected(new Set()); refreshInFlight(); }}
         />
       )}
 
