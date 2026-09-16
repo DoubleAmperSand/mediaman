@@ -160,16 +160,24 @@ router.get('/audio-subtitle-report', (req, res) => {
   });
 });
 
+// One predicate for "is an encode candidate", used by the summary count and the list so the
+// two can't drift — they had (the summary omitted hdr_h264, the list included it).
+const CANDIDATE_WHERE = `(quality_notes LIKE '%h265_candidate%' OR quality_notes LIKE '%4k_h264%' OR quality_notes LIKE '%hdr_h264%')`;
+
 router.get('/quality-report', (req, res) => {
+  // The candidate list is capped: 3,000+ rows of table is no use to anyone, and the page
+  // shows the real total separately. The client can ask for more, up to a ceiling.
+  const candidateLimit = Math.min(500, Math.max(1, parseInt(req.query.candidateLimit, 10) || 100));
+
   // Summary metrics
   const summary = db.prepare(`
     SELECT
       COUNT(*) as total_scanned,
       COUNT(CASE WHEN audio_sync_ok = 0 THEN 1 END) as sync_issues,
-      COUNT(CASE WHEN quality_notes LIKE '%h265_candidate%' OR quality_notes LIKE '%4k_h264%' THEN 1 END) as encode_candidates,
+      COUNT(CASE WHEN ${CANDIDATE_WHERE} THEN 1 END) as encode_candidates,
       COUNT(CASE WHEN quality_notes LIKE '%legacy_codec%' THEN 1 END) as legacy_codec_count,
       AVG(quality_score) as avg_quality_score,
-      SUM(CASE WHEN quality_notes LIKE '%h265_candidate%' OR quality_notes LIKE '%4k_h264%' THEN size ELSE 0 END) as candidate_total_size
+      SUM(CASE WHEN ${CANDIDATE_WHERE} THEN size ELSE 0 END) as candidate_total_size
     FROM media_files
     WHERE scanned_at IS NOT NULL
   `).get();
@@ -199,11 +207,11 @@ router.get('/quality-report', (req, res) => {
            quality_score, quality_notes, audio_sync_ok, audio_sync_offset,
            library_id
     FROM media_files
-    WHERE (quality_notes LIKE '%h265_candidate%' OR quality_notes LIKE '%4k_h264%' OR quality_notes LIKE '%hdr_h264%')
+    WHERE ${CANDIDATE_WHERE}
       AND scanned_at IS NOT NULL
     ORDER BY size DESC
-    LIMIT 100
-  `).all();
+    LIMIT ?
+  `).all(candidateLimit);
 
   // Audio metadata issues: tracks with undefined/und language
   const audioIssues = db.prepare(`
@@ -249,6 +257,8 @@ router.get('/quality-report', (req, res) => {
       audio_tracks: JSON.parse(r.audio_tracks || '[]'),
       estimatedSavings: Math.round((r.size || 0) * 0.45)
     })),
+    candidateTotal: summary.encode_candidates,
+    candidateLimit,
     syncIssues: syncIssues.map(r => ({ ...r, audio_tracks: JSON.parse(r.audio_tracks || '[]') })),
     codecBreakdown
   });

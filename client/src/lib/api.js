@@ -32,7 +32,7 @@ export const media = {
   list: (params) => api.get('/media', { params }).then(r => r.data),
   get: (id) => api.get(`/media/${id}`).then(r => r.data),
   stats: () => api.get('/media/stats').then(r => r.data),
-  qualityReport: () => api.get('/media/quality-report').then(r => r.data),
+  qualityReport: (params) => api.get('/media/quality-report', { params }).then(r => r.data),
   audioSubtitleReport: () => api.get('/media/audio-subtitle-report').then(r => r.data),
   verifyReport:  (params) => api.get('/media/verify-report', { params }).then(r => r.data),
   foreignReport: (params) => api.get('/media/foreign-report', { params }).then(r => r.data),

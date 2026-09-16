@@ -51,18 +51,29 @@ export default function Analyze() {
   const [encodeFiles, setEncodeFiles] = useState(null);
   const [detailMedia, setDetailMedia] = useState(null);
   const [selected, setSelected] = useState(() => new Set());
+  const [candidateLimit, setCandidateLimit] = useState(100);
+  const limitRef = useRef(100); // the socket handler below is registered once, so read the live value here
   const lastClickedRef = useRef(null); // anchor for shift-click range selection
 
-  function fetchReport() {
-    setLoading(true);
-    mediaApi.qualityReport()
+  // Only the first load shows the spinner; refreshes after an encode or a "Show more"
+  // swap the data in place so the table and selection don't blink away.
+  function fetchReport({ limit = limitRef.current, quiet = false } = {}) {
+    if (!quiet) setLoading(true);
+    mediaApi.qualityReport({ candidateLimit: limit })
       .then(setReport)
       .catch(() => {})
       .finally(() => setLoading(false));
   }
 
   useEffect(() => { fetchReport(); }, []);
-  useJobComplete(['scan', 'encode'], fetchReport);
+  useJobComplete(['scan', 'encode'], () => fetchReport({ quiet: true }));
+
+  function showMore() {
+    const next = Math.min(500, candidateLimit + 100);
+    limitRef.current = next;
+    setCandidateLimit(next);
+    fetchReport({ limit: next, quiet: true });
+  }
 
   // The report refreshes after every scan and encode; drop any selected ids that no longer
   // appear so a stale selection can't queue a file that was just encoded.
@@ -132,6 +143,9 @@ export default function Analyze() {
   }
 
   const { summary, scoreDistribution, candidates, syncIssues, codecBreakdown, audioIssues = [] } = report;
+  // The list is capped server-side; the true count comes back separately.
+  const candidateTotal = report.candidateTotal ?? candidates.length;
+  const truncated = candidateTotal > candidates.length;
 
   return (
     <div className="p-6 space-y-6">
@@ -232,7 +246,7 @@ export default function Analyze() {
         <div className="flex items-center justify-between px-5 py-3 border-b border-border">
           <div className="flex gap-1">
             {[
-              { key: 'candidates',   label: `Encode Candidates (${candidates.length})` },
+              { key: 'candidates',   label: `Encode Candidates (${candidateTotal.toLocaleString()})` },
               { key: 'sync',         label: `Sync Issues (${syncIssues.length})` },
               { key: 'audio-issues', label: `Undefined Language (${audioIssues.length})` }
             ].map(t => (
@@ -274,7 +288,7 @@ export default function Analyze() {
                 className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium rounded transition-colors"
               >
                 <Cpu size={12} />
-                Encode All
+                {truncated ? `Encode All Shown (${candidates.length})` : 'Encode All'}
               </button>
             )
           )}
@@ -375,6 +389,22 @@ export default function Analyze() {
                   ))}
                 </tbody>
               </table>
+            )}
+            {candidates.length > 0 && truncated && (
+              <div className="flex items-center justify-between px-5 py-3 border-t border-border text-xs text-text-muted">
+                <span>
+                  Showing the {candidates.length.toLocaleString()} largest of {candidateTotal.toLocaleString()} candidates.
+                  {' '}The list refills as encodes complete.
+                </span>
+                {candidateLimit < 500 && (
+                  <button
+                    onClick={showMore}
+                    className="px-2.5 py-1 rounded text-text-secondary hover:text-text-primary hover:bg-surface-700 transition-colors font-medium"
+                  >
+                    Show {Math.min(100, candidateTotal - candidates.length).toLocaleString()} more
+                  </button>
+                )}
+              </div>
             )}
           </div>
         )}
