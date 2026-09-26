@@ -274,6 +274,9 @@ async function probeSubtitleCodecs(input) {
 // same useless string for every single failure. Keep the *first* meaningful errors instead —
 // with FFmpeg the earliest complaint is the root cause and everything after it is fallout.
 const FFMPEG_NOISE = /^(ffmpeg version|built with|configuration:|lib(av|sw|postproc)|Input #|Output #|Stream #|Stream mapping|Metadata:|Duration:|encoder|Press \[q\]|frame=|video:|size=|\s*$)/i;
+// Verify-pass messages that describe timestamp ordering rather than undecodable data. See verifyFile.
+const BENIGN_VERIFY_MESSAGE = /non[ -]monotonically increasing dts|non monotonous DTS|Last message repeated \d+ times?/i;
+
 const FFMPEG_SIGNIFICANT = /(not supported|not implemented|Invalid|No such file|Permission denied|Unable to|Could not|Cannot|Failed|Error|denied|corrupt|incorrect)/i;
 
 export function extractFfmpegError(stderrBuf, code) {
@@ -447,8 +450,14 @@ export async function verifyFile(filePath, { onProgress } = {}) {
     proc.on('error', (err) => resolve({ status: 'corrupt', errors: [err.message] }));
     proc.on('close', () => {
       const errors = stderrBuf.split('\n').filter(l => l.trim());
+      // Timestamp complaints from the null muxer are about packet ordering, not about data that
+      // fails to decode, and they are inherited verbatim from the source whenever a stream is
+      // stream-copied. Treating them as corruption failed good encodes: Moulin Rouge!'s German
+      // DTS track has a few out-of-order DTS values, the original shows the identical warning at
+      // the identical timestamp, and the copied track carried it straight into the output.
+      const serious = errors.filter(e => !BENIGN_VERIFY_MESSAGE.test(e));
       if (errors.length === 0) resolve({ status: 'ok', errors: [] });
-      else if (errors.some(e => /corrupt|invalid|error/i.test(e))) resolve({ status: 'corrupt', errors });
+      else if (serious.some(e => /corrupt|invalid|error/i.test(e))) resolve({ status: 'corrupt', errors: serious });
       else resolve({ status: 'warning', errors });
     });
   });
