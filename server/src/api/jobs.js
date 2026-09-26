@@ -8,6 +8,7 @@ import { activeEncodes } from '../lib/ffmpeg.js';
 import { workerLabel } from '../lib/worker-label.js';
 import { blockIfConflicting, findConflictingJob } from '../lib/job-guard.js';
 import { requestCancel, clearCancel } from '../lib/job-cancel.js';
+import { explainJobError } from '../lib/error-explain.js';
 
 const router = Router();
 
@@ -39,7 +40,8 @@ router.get('/', (req, res) => {
       ...j,
       data: JSON.parse(j.data || '{}'),
       result: j.result ? JSON.parse(j.result) : null,
-      worker_label: workerLabel(j.worker_id)
+      worker_label: workerLabel(j.worker_id),
+      explanation: explainJobError(j)
     }))
   });
 });
@@ -79,7 +81,8 @@ router.get('/:id', (req, res) => {
     ...job,
     data: JSON.parse(job.data || '{}'),
     result: job.result ? JSON.parse(job.result) : null,
-    worker_label: workerLabel(job.worker_id)
+    worker_label: workerLabel(job.worker_id),
+    explanation: explainJobError(job)
   });
 });
 

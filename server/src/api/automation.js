@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { randomUUID } from 'crypto';
 import db from '../db/index.js';
 import { executeWorkflow } from '../lib/workflow-engine.js';
+import { explainJobError } from '../lib/error-explain.js';
 
 const router = Router();
 
@@ -71,7 +72,7 @@ router.get('/workflow-runs', (req, res) => {
     ).all(...runIds);
     for (const j of jobRows) {
       if (!jobsByRun[j.workflow_run_id]) jobsByRun[j.workflow_run_id] = [];
-      jobsByRun[j.workflow_run_id].push({ ...j, data: JSON.parse(j.data || '{}') });
+      jobsByRun[j.workflow_run_id].push({ ...j, data: JSON.parse(j.data || '{}'), explanation: explainJobError(j) });
     }
   }
 

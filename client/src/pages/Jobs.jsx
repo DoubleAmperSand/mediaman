@@ -7,6 +7,7 @@ import {
 import { jobs as jobsApi, automation as automationApi } from '../lib/api.js';
 import { formatBytes, timeAgo, cn } from '../lib/utils.js';
 import socket from '../lib/socket.js';
+import JobErrorExplanation from '../components/JobErrorExplanation.jsx';
 
 const TYPE_META = {
   scan:               { label: 'Scan',           icon: Film,      color: 'bg-blue-500/20 text-blue-300'    },
@@ -354,7 +355,7 @@ function WorkflowRunCard({ run }) {
                       <span className="text-text-muted text-xs capitalize">{job.status}</span>
                     </div>
                     {['failed', 'cancelled'].includes(job.status) && job.error && (
-                      <p className="mt-1 text-red-400 text-xs truncate">{job.error}</p>
+                      <p className="mt-1 text-red-400 text-xs truncate" title={job.error}>{job.explanation?.title || job.error}</p>
                     )}
                   </div>
                 </div>
@@ -460,7 +461,7 @@ function JobCard({ job, onCancel, onRetry, compact }) {
 
           {/* Error */}
           {['failed', 'cancelled'].includes(job.status) && job.error && (
-            <p className="mt-1.5 text-red-400 text-xs bg-red-500/10 rounded px-2 py-1 border border-red-500/20 truncate">{job.error}</p>
+            <JobErrorExplanation job={job} onRetry={job.status === 'failed' ? onRetry : undefined} />
           )}
 
           {/* Worker */}
