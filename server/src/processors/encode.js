@@ -258,7 +258,9 @@ async function encodeWithLocalCopy(job, { mediaId, filePath, codec, crf, preset,
     await job.updateProgress(78);
 
     // Stage 3: Verify local encoded output (78 → 88%) — verify is shorter here vs in-place since output is small/local
+    // Audio/subs are copied untouched; only the video we produced needs decoding.
     const verify = await verifyFile(localOutput, {
+      videoOnly: true,
       onProgress: async (pct) => { await job.updateProgress(78 + Math.round(pct * 0.10)); }
     });
 
@@ -332,7 +334,9 @@ async function encodeInPlace(job, { mediaId, filePath, codec, crf, preset, speed
     await job.updateProgress(70);
 
     // Stage 2: Verify (70 → 95%)
+    // Audio/subs are copied untouched; only the video we produced needs decoding.
     const verify = await verifyFile(tempPath, {
+      videoOnly: true,
       onProgress: async (pct) => { await job.updateProgress(70 + Math.round(pct * 0.25)); }
     });
 

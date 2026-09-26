@@ -405,7 +405,12 @@ export async function encodeFile({ input, output, codec, preset, speed, crf, use
   });
 }
 
-export async function verifyFile(filePath, { onProgress } = {}) {
+// videoOnly: decode just the video stream. The container is still demuxed end to end, so a
+// truncated or structurally broken file is still caught — only the audio/subtitle *decode* is
+// skipped. Used after an encode, where audio and subtitles are stream-copied bit for bit and
+// any decode error in them was already in the source (Alien³'s German DTS track has two
+// damaged packets in the original; it failed every encode for damage the encode didn't cause).
+export async function verifyFile(filePath, { onProgress, videoOnly = false } = {}) {
   let durationSec = null;
   if (onProgress) {
     try {
@@ -421,6 +426,7 @@ export async function verifyFile(filePath, { onProgress } = {}) {
     const proc = spawn(FFMPEG, [
       '-v', 'error',
       '-i', filePath,
+      ...(videoOnly ? ['-map', '0:v:0'] : []),
       '-progress', 'pipe:1',
       '-f', 'null', '-'
     ]);
