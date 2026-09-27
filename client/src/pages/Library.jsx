@@ -1,11 +1,16 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
-import { Search, ScanLine, ChevronDown, ChevronUp, RefreshCw, Cpu, ExternalLink, X, CheckCircle2, Play, AlertTriangle, Workflow, Loader2 } from 'lucide-react';
+import { Search, ScanLine, ChevronDown, ChevronUp, RefreshCw, Cpu, ExternalLink, X, CheckCircle2, Play, AlertTriangle, Workflow, Loader2, ArrowUpCircle } from 'lucide-react';
 import { media as mediaApi, libraries as librariesApi, jobs as jobsApi, automation as autoApi } from '../lib/api.js';
 import { useJobComplete } from '../hooks/useJobEvents.js';
 import { formatBytes, formatDuration, formatBitrate, resolutionLabel, resolutionColor, codecColor, cn } from '../lib/utils.js';
 import MediaDetail from '../components/MediaDetail.jsx';
 import EncodeModal from '../components/EncodeModal.jsx';
 import VideoPlayer from '../components/VideoPlayer.jsx';
+import ExternalLinks from '../components/ExternalLinks.jsx';
+import UpgradeModal from '../components/UpgradeModal.jsx';
+import UpgradeChip from '../components/UpgradeChip.jsx';
+import { useIntegrations, useUpgrades, appFor } from '../hooks/useIntegrations.js';
+import socket from '../lib/socket.js';
 
 const RESOLUTION_FILTERS = [
   { label: 'All',   min: null, max: null  },
@@ -26,6 +31,10 @@ export default function Library() {
   const [codecOptions, setCodecOptions] = useState([]); // [{ codec, count }] from /media/stats
   const [playerItem, setPlayerItem] = useState(null);
   const [encodeFiles, setEncodeFiles] = useState(null); // null = modal closed
+  const [upgradeFiles, setUpgradeFiles] = useState(null); // null = modal closed
+  const integrations = useIntegrations();
+  const { upgrades, refresh: refreshUpgrades } = useUpgrades();
+  const canUpgrade = !!(integrations?.radarr || integrations?.sonarr);
   const [toast, setToast] = useState(null); // { message } — auto-dismisses
   const [workflows, setWorkflows]           = useState([]);
   const [showWorkflowPicker, setShowWorkflowPicker] = useState(false); // for batch toolbar
@@ -84,6 +93,12 @@ export default function Library() {
     return () => document.removeEventListener('mousedown', handleClick);
   }, []);
   useJobComplete('scan', fetchMedia);
+  // A finished upgrade has replaced the file and re-probed its row — show the new details.
+  useEffect(() => {
+    const onUpgrade = (e) => { if (e.status === 'completed') fetchMedia(); };
+    socket.on('upgrade:update', onUpgrade);
+    return () => socket.off('upgrade:update', onUpgrade);
+  }, [fetchMedia]);
 
   function toggleSort(col) {
     setFilters(f => ({ ...f, sort: col, order: f.sort === col && f.order === 'asc' ? 'desc' : 'asc', page: 1 }));
@@ -239,6 +254,14 @@ export default function Library() {
             </div>
           )}
 
+          {canUpgrade && (
+            <button
+              onClick={() => setUpgradeFiles(selectedRows)}
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-surface-700 hover:bg-surface-600 border border-indigo-500/30 text-indigo-300 hover:text-indigo-200 rounded-lg text-xs font-medium transition-colors"
+            >
+              <ArrowUpCircle size={13} /> Upgrade {selected.size}
+            </button>
+          )}
           <button
             onClick={() => setEncodeFiles(selectedRows)}
             className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-medium transition-colors"
@@ -307,7 +330,10 @@ export default function Library() {
                       <p className="text-text-primary font-medium truncate" title={row.filename}>{row.filename}</p>
                       {row.duration > 86400 && <AlertTriangle size={12} className="text-amber-400 flex-shrink-0" title="Bad metadata — duration is corrupt, file may need re-download" />}
                     </div>
-                    <p className="text-text-muted text-xs truncate">{row.library_name}</p>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <p className="text-text-muted text-xs truncate">{row.library_name}</p>
+                      {upgrades.get(row.id) && <UpgradeChip upgrade={upgrades.get(row.id)} onChange={refreshUpgrades} />}
+                    </div>
                   </td>
                   <td className="px-4 py-3">
                     <span className={cn('px-2 py-0.5 rounded text-xs font-medium', resolutionColor(row.height))}>
@@ -337,6 +363,12 @@ export default function Library() {
                       <button title="Play" onClick={() => setPlayerItem(row)} className="p-1.5 rounded hover:bg-purple-500/20 text-text-muted hover:text-purple-400 transition-colors">
                         <Play size={14} />
                       </button>
+                      {appFor(integrations, row) && (
+                        <button title="Upgrade — ask Radarr/Sonarr for a better copy" onClick={() => setUpgradeFiles([row])} className="p-1.5 rounded hover:bg-sky-500/20 text-text-muted hover:text-sky-400 transition-colors">
+                          <ArrowUpCircle size={14} />
+                        </button>
+                      )}
+                      <ExternalLinks row={row} status={integrations} size={14} />
                       {workflows.length > 0 && (
                         <div className="relative">
                           <button title="Run workflow"
@@ -391,6 +423,14 @@ export default function Library() {
           onClose={() => setDrawerItem(null)}
           onJobQueued={(jobId, key) => showToast(labelForJobKey(key) + ' queued — track progress on the Jobs page')}
           onMediaUpdated={(fresh) => { setDrawerItem(fresh); showToast('File rescanned — metadata refreshed'); }}
+        />
+      )}
+
+      {upgradeFiles && (
+        <UpgradeModal
+          files={upgradeFiles}
+          onClose={() => setUpgradeFiles(null)}
+          onDone={(res) => { refreshUpgrades(); if (res?.requested) setSelected(new Set()); }}
         />
       )}
 

@@ -22,6 +22,8 @@ import browseRouter from './api/browse.js';
 import webhooksRouter from './api/webhooks.js';
 import servicesRouter from './api/services.js';
 import automationRouter from './api/automation.js';
+import arrRouter from './api/arr.js';
+import { startUpgradeTracker, setUpgradeNotifier } from './lib/upgrades.js';
 import {
   scanEvents, encodeEvents, verifyEvents, audioRemoveEvents,
   subtitleExtEvents, foreignScanEvents, subtitleBurnEvents,
@@ -100,6 +102,7 @@ app.use('/api/audiotools', requireAuth, audiotoolsRouter);
 app.use('/api/browse',     requireAuth, browseRouter);
 app.use('/api/services',   requireAuth, servicesRouter);
 app.use('/api/automation', requireAuth, automationRouter);
+app.use('/api/arr',        requireAuth, arrRouter);
 
 app.get('/api/health', async (req, res) => {
   const nvenc = await checkNvencAvailable();
@@ -440,4 +443,7 @@ setInterval(() => {
 
 httpServer.listen(PORT, () => {
   console.log(`MediaMan server running on http://localhost:${PORT}`);
+  // Follow Radarr/Sonarr upgrade requests through search → download → import.
+  setUpgradeNotifier((evt) => io.emit('upgrade:update', evt));
+  startUpgradeTracker();
 });

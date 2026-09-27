@@ -130,4 +130,13 @@ export const automation = {
   workflowRuns:    (params)          => api.get('/automation/workflow-runs', { params }).then(r => r.data),
 };
 
+export const arr = {
+  status:         ()          => api.get('/arr/status').then(r => r.data),
+  link:           (id, service) => api.get(`/arr/links/${id}`, { params: { service } }).then(r => r.data),
+  upgradeOptions: (mediaIds)  => api.post('/arr/upgrade-options', { mediaIds }).then(r => r.data),
+  upgrade:        (data)      => api.post('/arr/upgrade', data).then(r => r.data),
+  upgrades:       ()          => api.get('/arr/upgrades').then(r => r.data),
+  dismiss:        (id)        => api.delete(`/arr/upgrades/${id}`).then(r => r.data),
+};
+
 export default api;

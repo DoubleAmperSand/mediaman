@@ -7,6 +7,8 @@ import StatCard from '../components/StatCard.jsx';
 import EncodeModal from '../components/EncodeModal.jsx';
 import MediaDetail from '../components/MediaDetail.jsx';
 import Tooltip from '../components/Tooltip.jsx';
+import ExternalLinks from '../components/ExternalLinks.jsx';
+import { useIntegrations } from '../hooks/useIntegrations.js';
 import { formatBytes, resolutionLabel, resolutionColor, codecColor, cn } from '../lib/utils.js';
 
 const NOTE_LABELS = {
@@ -56,6 +58,7 @@ export default function Analyze() {
   // Files already queued or encoding: shown in the list with a status, but not actionable.
   const { inFlight, refresh: refreshInFlight } = useInFlightJobs('encode');
   const isBusy = (id) => inFlight.has(id);
+  const integrations = useIntegrations();
   const lastClickedRef = useRef(null); // anchor for shift-click range selection
 
   // Only the first load shows the spinner; refreshes after an encode or a "Show more"
@@ -393,6 +396,7 @@ export default function Analyze() {
                         </div>
                       </td>
                       <td className="px-4 py-3" onClick={e => e.stopPropagation()}>
+                        <div className="flex items-center gap-1.5">
                         {job?.status === 'active' ? (
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-medium bg-indigo-500/15 text-indigo-300 tabular-nums" title="Encoding now">
                             <Loader2 size={11} className="animate-spin" />
@@ -412,6 +416,8 @@ export default function Analyze() {
                             Encode
                           </button>
                         )}
+                        <ExternalLinks row={row} status={integrations} size={14} />
+                        </div>
                       </td>
                     </tr>
                     );

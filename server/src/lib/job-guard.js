@@ -33,6 +33,18 @@ export function findConflictingJob(filePath, mediaId, { excludeJobId = null } = 
     const sameMedia = mediaId != null && row.media_id != null && String(row.media_id) === String(mediaId);
     if (samePath || sameMedia) return row;
   }
+
+  // An upgrade that's searching or downloading will replace this file with a better copy.
+  // Encoding the old one meanwhile is wasted work — and if the encode finished just after the
+  // new file landed, its swap would put the old video back over the upgrade. (Queried directly
+  // rather than via upgrades.js, which imports this module.)
+  if (mediaId != null) {
+    try {
+      const up = db.prepare(`SELECT id, created_at FROM upgrade_requests
+        WHERE media_id = ? AND status IN ('searching', 'downloading') LIMIT 1`).get(mediaId);
+      if (up) return { id: up.id, type: 'upgrade', status: 'active', created_at: up.created_at, worker_id: null };
+    } catch { /* table not created yet */ }
+  }
   return null;
 }
 
@@ -45,6 +57,14 @@ export function blockIfConflicting(req, res, { type, filePath, mediaId }) {
 
   const existing = findConflictingJob(filePath, mediaId);
   if (!existing) return false;
+
+  if (existing.type === 'upgrade') {
+    res.status(409).json({
+      error: 'An upgrade is downloading a better copy of this file. Wait for it to finish — encoding the old copy now would be wasted, and could overwrite the new one.',
+      conflictingJobId: existing.id, conflictingJobType: 'upgrade', conflictingJobStatus: 'active'
+    });
+    return true;
+  }
 
   const where = existing.status === 'active'
     ? `already being processed${existing.worker_id ? ` on ${workerLabel(existing.worker_id)}` : ''}`
