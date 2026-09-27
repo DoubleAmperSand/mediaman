@@ -188,7 +188,7 @@ export default function Analyze() {
         <StatCard
           label="Est. Space Savings"
           value={formatBytes(summary.savingsEstimate)}
-          sub="After re-encoding to H.265"
+          sub={report.savingsModel?.samples ? `Based on ${report.savingsModel.samples} finished encodes` : 'After re-encoding to H.265'}
           icon={TrendingDown}
           color="green"
         />
@@ -380,7 +380,7 @@ export default function Analyze() {
                       <td className="px-4 py-3 text-text-secondary">{formatBytes(row.size)}</td>
                       <td className="px-4 py-3">
                         <span className="text-green-400 font-medium">{formatBytes(row.estimatedSavings)}</span>
-                        <span className="text-text-muted text-xs ml-1">(~45%)</span>
+                        <span className="text-text-muted text-xs ml-1" title={row.estimateBasis === 'measured' ? 'From what encodes at this resolution have actually produced' : 'Scaled from 1080p results — few encodes at this resolution yet'}>({row.estimatedSavingsPct}%{row.estimateBasis === 'measured' ? '' : '?'})</span>
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap gap-1">
@@ -428,7 +428,7 @@ export default function Analyze() {
             {candidates.length > 0 && truncated && (
               <div className="flex items-center justify-between px-5 py-3 border-t border-border text-xs text-text-muted">
                 <span>
-                  Showing the {candidates.length.toLocaleString()} largest of {candidateTotal.toLocaleString()} candidates.
+                  Showing the {candidates.length.toLocaleString()} biggest savings of {candidateTotal.toLocaleString()} candidates.
                   {' '}The list refills as encodes complete.
                 </span>
                 {candidateLimit < 500 && (

@@ -43,6 +43,7 @@ import { advanceWorkflowOnJobComplete, failWorkflowOnJobFailed } from './lib/wor
 import { workerLabel } from './lib/worker-label.js';
 // Job types that rewrite the media file itself, and so invalidate its library row.
 import { FILE_MUTATING_JOBS } from './lib/job-guard.js';
+import { recordEncodeOutcome } from './lib/savings.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3001;
@@ -250,7 +251,20 @@ function bridgeQueueEvents(events, type) {
     if (FILE_MUTATING_JOBS.has(type) && jobData.mediaId && jobData.filePath) {
       const finished = returnvalue?.outputPath || returnvalue?.filePath || jobData.filePath;
       const serverPath = join(dirname(jobData.filePath), basename(finished));
+      // Snapshot the row before the refresh overwrites it: for an encode that's the only
+      // record of the original size, which the savings estimate learns from.
+      const before = type === 'encode'
+        ? db.prepare('SELECT size, duration, width, height FROM media_files WHERE id = ?').get(jobData.mediaId)
+        : null;
       refreshMediaRow(jobData.mediaId, serverPath)
+        .then(info => {
+          if (!before || !info?.size) return;
+          recordEncodeOutcome({
+            jobId, mediaId: jobData.mediaId, before: before.size, sizeAfter: info.size,
+            duration: info.duration || before.duration, width: info.video?.width ?? before.width,
+            height: info.video?.height ?? before.height, codec: jobData.codec, crf: jobData.crf, useCuda: jobData.useCuda
+          });
+        })
         .catch(e => console.warn(`[media-row] refresh after ${type} failed: ${e.message}`));
     }
 

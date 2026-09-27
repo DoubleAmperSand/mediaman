@@ -37,6 +37,7 @@ export const media = {
   verifyReport:  (params) => api.get('/media/verify-report', { params }).then(r => r.data),
   foreignReport: (params) => api.get('/media/foreign-report', { params }).then(r => r.data),
   encodeEstimate: (id, params) => api.get(`/media/${id}/encode-estimate`, { params }).then(r => r.data),
+  encodeEstimateBatch: (mediaIds, params) => api.post('/media/encode-estimate', { mediaIds, ...params }).then(r => r.data),
   rescan: (id) => api.post(`/media/${id}/rescan`).then(r => r.data),
   rescanBadMetadata: () => api.post('/media/rescan-bad-metadata').then(r => r.data),
   rescanBadMetadataStatus: () => api.get('/media/rescan-bad-metadata/status').then(r => r.data),

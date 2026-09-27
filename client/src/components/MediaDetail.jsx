@@ -595,7 +595,7 @@ export default function MediaDetail({ media, initialTab = 'overview', onClose, o
               <ActionRow
                 icon={Cpu}
                 label="Encode to H.265"
-                description="Re-encode using HEVC (CUDA if available). Saves ~45% space vs H.264."
+                description="Re-encode using HEVC (CUDA if available). Typically saves around half the space of H.264."
                 color="indigo"
                 loading={busy['encode']}
                 onClick={() => doJob('encode', () => jobsApi.encode({ mediaId: media.id, codec: 'h265', useCuda: true }))}

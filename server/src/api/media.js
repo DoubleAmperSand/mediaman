@@ -3,6 +3,7 @@ import { spawn } from 'child_process';
 import { existsSync, statSync, createReadStream } from 'fs';
 import db from '../db/index.js';
 import { rescanMediaFile } from '../lib/mediaScan.js';
+import { estimateEncode, modelSummary } from '../lib/savings.js';
 
 const FFMPEG = existsSync('/workspace/bin/ffmpeg') ? '/workspace/bin/ffmpeg' : 'ffmpeg';
 
@@ -183,8 +184,6 @@ router.get('/quality-report', (req, res) => {
     WHERE scanned_at IS NOT NULL
   `).get();
 
-  // Estimated savings: H.265 at same quality is ~50% smaller than H.264
-  const savingsEstimate = Math.round((summary.candidate_total_size || 0) * 0.45);
 
   // Score distribution
   const scoreDistribution = db.prepare(`
@@ -203,16 +202,23 @@ router.get('/quality-report', (req, res) => {
   `).all();
 
   // Top encode candidates (sorted by potential savings)
-  const candidates = db.prepare(`
-    SELECT id, filename, path, size, bitrate, width, height, video_codec,
+  // Every candidate gets an estimate from what encodes here actually produce (lib/savings.js),
+  // so the list can be ordered by the space it would really free — the biggest file isn't
+  // always the biggest win — and the headline total is the sum of real per-file estimates.
+  const allCandidates = db.prepare(`
+    SELECT id, filename, path, size, bitrate, width, height, duration, video_codec,
            quality_score, quality_notes, audio_sync_ok, audio_sync_offset,
            library_id
     FROM media_files
     WHERE ${CANDIDATE_WHERE}
       AND scanned_at IS NOT NULL
-    ORDER BY size DESC
-    LIMIT ?
-  `).all(candidateLimit);
+  `).all().map(r => {
+    const est = estimateEncode(r);
+    return { ...r, estimatedSavings: est.savings, estimatedSavingsPct: est.savingsPct, estimateBasis: est.basis };
+  });
+  allCandidates.sort((a, b) => b.estimatedSavings - a.estimatedSavings);
+  const savingsEstimate = allCandidates.reduce((s, r) => s + r.estimatedSavings, 0);
+  const candidates = allCandidates.slice(0, candidateLimit);
 
   // Audio metadata issues: tracks with undefined/und language
   const audioIssues = db.prepare(`
@@ -255,9 +261,9 @@ router.get('/quality-report', (req, res) => {
     candidates: candidates.map(r => ({
       ...r,
       quality_notes: JSON.parse(r.quality_notes || '[]'),
-      audio_tracks: JSON.parse(r.audio_tracks || '[]'),
-      estimatedSavings: Math.round((r.size || 0) * 0.45)
+      audio_tracks: JSON.parse(r.audio_tracks || '[]')
     })),
+    savingsModel: modelSummary(),
     candidateTotal: summary.encode_candidates,
     candidateLimit,
     syncIssues: syncIssues.map(r => ({ ...r, audio_tracks: JSON.parse(r.audio_tracks || '[]') })),
@@ -350,46 +356,41 @@ router.get('/verify-report', (req, res) => {
   res.json({ summary, total, page: parseInt(page), pages: Math.ceil(total / parseInt(limit)), data: rows });
 });
 
+// Size estimate for the encode dialog: one file, or a whole batch (each file estimated on its
+// own and summed — a batch used to take the first file's percentage and apply it to all).
+function encodeEstimate(rows, { codec = 'h265', crf = 23 }) {
+  let before = 0, after = 0, seconds = 0, measured = 0;
+  for (const r of rows) {
+    const e = estimateEncode(r, { codec, crf: parseInt(crf, 10) || 23 });
+    before += e.sizeBefore; after += e.sizeAfter; seconds += r.duration || 0;
+    if (e.basis === 'measured') measured++;
+  }
+  const MB = 1024 * 1024;
+  // Rough time estimate: encoding speed factor vs realtime
+  const speedFactor = codec === 'av1' ? 0.3 : codec === 'h265' ? 1.5 : 3.0; // with CUDA
+  return {
+    files: rows.length,
+    currentSizeMB: Math.round(before / MB),
+    estimatedSizeMB: Math.round(after / MB),
+    savingsMB: Math.round((before - after) / MB),
+    savingsPct: before ? Math.round(100 * (before - after) / before) : 0,
+    estimatedMinutes: seconds > 0 ? Math.round((seconds / 60) / speedFactor) : null,
+    basis: measured === rows.length ? 'measured' : measured ? 'mixed' : 'scaled',
+    codec, crf: parseInt(crf, 10) || 23
+  };
+}
+
 router.get('/:id/encode-estimate', (req, res) => {
   const row = db.prepare('SELECT * FROM media_files WHERE id = ?').get(req.params.id);
   if (!row) return res.status(404).json({ error: 'Not found' });
+  res.json(encodeEstimate([row], req.query));
+});
 
-  const { codec = 'h265', crf = 23 } = req.query;
-  const currentSizeMB = (row.size || 0) / (1024 * 1024);
-  const currentBitrate = row.bitrate || 0;
-  const duration = row.duration || 0;
-
-  // Bitrate reduction factors per codec/crf combination
-  const factors = {
-    h264: { 18: 0.85, 20: 0.80, 23: 0.75, 28: 0.65 },
-    h265: { 20: 0.55, 23: 0.45, 28: 0.35, 32: 0.28 },
-    av1:  { 25: 0.40, 30: 0.35, 35: 0.28, 40: 0.22 }
-  };
-
-  const crfKey = parseInt(crf);
-  const codecFactors = factors[codec] || factors.h265;
-  const closestCrf = Object.keys(codecFactors).reduce((a, b) =>
-    Math.abs(b - crfKey) < Math.abs(a - crfKey) ? b : a
-  );
-  const factor = codecFactors[closestCrf] ?? 0.45;
-
-  const estimatedSizeMB = currentSizeMB * factor;
-  const savingsMB = currentSizeMB - estimatedSizeMB;
-  const savingsPct = Math.round((savingsMB / currentSizeMB) * 100);
-
-  // Rough time estimate: encoding speed factor vs realtime
-  const speedFactor = codec === 'av1' ? 0.3 : codec === 'h265' ? 1.5 : 3.0; // with CUDA
-  const estimatedMinutes = duration > 0 ? Math.round((duration / 60) / speedFactor) : null;
-
-  res.json({
-    currentSizeMB: Math.round(currentSizeMB),
-    estimatedSizeMB: Math.round(estimatedSizeMB),
-    savingsMB: Math.round(savingsMB),
-    savingsPct,
-    estimatedMinutes,
-    codec,
-    crf: crfKey
-  });
+router.post('/encode-estimate', (req, res) => {
+  const ids = (req.body?.mediaIds || []).map(Number).filter(Number.isInteger).slice(0, 5000);
+  if (!ids.length) return res.status(400).json({ error: 'mediaIds required' });
+  const rows = db.prepare(`SELECT id, size, duration, width, height FROM media_files WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids);
+  res.json(encodeEstimate(rows, req.body || {}));
 });
 
 // Stream ~30s of a specific audio track so the user can preview it in the browser.

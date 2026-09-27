@@ -52,7 +52,7 @@ export default function Encoding() {
             </label>
             <div className="flex gap-2">
               {[
-                { id: 'h265', label: 'H.265', sub: 'Recommended · ~45% smaller than H.264' },
+                { id: 'h265', label: 'H.265', sub: 'Recommended · typically ~50% smaller than H.264' },
                 { id: 'av1',  label: 'AV1',   sub: 'Best compression · very slow CPU encode' },
                 { id: 'h264', label: 'H.264',  sub: 'Most compatible · largest file size' }
               ].map(c => (

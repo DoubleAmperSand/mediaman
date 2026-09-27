@@ -67,15 +67,18 @@ export default function EncodeModal({ files, onClose, onQueued }) {
     healthApi().then(h => setNvencAvailable(!!h.nvenc)).catch(() => setNvencAvailable(false));
   }, []);
 
+  // Every file is estimated on its own and summed server-side; a batch used to apply the
+  // first file's percentage to all of them.
+  const fileIds = files.map(f => f.id).join(',');
   const fetchEstimate = useCallback(async () => {
-    if (!sample?.id) return;
+    if (!fileIds) return;
     setLoadingEst(true);
     try {
-      const est = await mediaApi.encodeEstimate(sample.id, { codec, crf });
+      const est = await mediaApi.encodeEstimateBatch(fileIds.split(',').map(Number), { codec, crf });
       setEstimate(est);
     } catch (_) {}
     finally { setLoadingEst(false); }
-  }, [sample?.id, codec, crf]);
+  }, [fileIds, codec, crf]);
 
   useEffect(() => { fetchEstimate(); }, [fetchEstimate]);
 
@@ -115,9 +118,7 @@ export default function EncodeModal({ files, onClose, onQueued }) {
   }
 
   const totalCurrentSize = files.reduce((s, f) => s + (f.size || 0), 0);
-  const totalSavings = estimate
-    ? Math.round(totalCurrentSize * (estimate.savingsPct / 100))
-    : null;
+  const totalSavings = estimate ? estimate.savingsMB * 1024 * 1024 : null;
 
   return (
     <>
@@ -241,9 +242,9 @@ export default function EncodeModal({ files, onClose, onQueued }) {
               {estimate ? (
                 <>
                   <div className="grid grid-cols-3 gap-3 mb-3">
-                    <EstStat icon={HardDrive} label="Current" value={formatBytes(isBatch ? totalCurrentSize : estimate.currentSizeMB * 1024 * 1024)} color="text-text-secondary" />
-                    <EstStat icon={HardDrive} label="After Encode" value={formatBytes(isBatch ? (totalCurrentSize * (1 - estimate.savingsPct / 100)) : estimate.estimatedSizeMB * 1024 * 1024)} color="text-indigo-300" />
-                    <EstStat icon={Zap} label="Savings" value={`~${estimate.savingsPct}%`} sub={formatBytes(isBatch ? totalSavings : estimate.savingsMB * 1024 * 1024)} color="text-green-400" />
+                    <EstStat icon={HardDrive} label="Current" value={formatBytes(estimate.currentSizeMB * 1024 * 1024)} color="text-text-secondary" />
+                    <EstStat icon={HardDrive} label="After Encode" value={formatBytes(estimate.estimatedSizeMB * 1024 * 1024)} color="text-indigo-300" />
+                    <EstStat icon={Zap} label="Savings" value={`~${estimate.savingsPct}%`} sub={formatBytes(totalSavings)} color="text-green-400" />
                   </div>
                   <div className="w-full bg-surface-700 rounded-full h-2 overflow-hidden">
                     <div className="h-2 bg-green-500 rounded-full transition-all duration-500" style={{ width: `${estimate.savingsPct}%` }} />
@@ -251,7 +252,7 @@ export default function EncodeModal({ files, onClose, onQueued }) {
                   {estimate.estimatedMinutes && (
                     <p className="text-text-muted text-xs mt-2 flex items-center gap-1">
                       <Clock size={11} />
-                      {useCuda ? 'GPU' : 'CPU'} estimate: ~{isBatch ? estimate.estimatedMinutes * files.length : estimate.estimatedMinutes} min
+                      {useCuda ? 'GPU' : 'CPU'} estimate: ~{estimate.estimatedMinutes} min
                       {!useCuda && codec === 'av1' && ' (AV1 CPU encoding is very slow)'}
                     </p>
                   )}
