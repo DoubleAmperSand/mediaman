@@ -28,19 +28,30 @@ export function formatBitrate(kbps) {
   return `${kbps} Kbps`;
 }
 
-export function resolutionLabel(height) {
-  if (!height) return 'Unknown';
-  if (height >= 2160) return '4K';
-  if (height >= 1080) return '1080p';
-  if (height >= 720) return '720p';
-  return 'SD';
+// Resolution tier from width *and* height. Letterboxed films are 1920 wide but well under 1080
+// tall (Ben-Hur is 1920×696), so height alone called 1080p Blu-rays "SD". Mirrors
+// server/src/lib/resolution.js — keep the two in step.
+export function resolutionClass(height, width) {
+  const w = width || 0, h = height || 0;
+  if (!w && !h) return null;
+  if (w >= 3200 || h >= 1800) return 2160;
+  if (w >= 1800 || h >= 1000) return 1080;
+  if (w >= 1200 || h >= 700) return 720;
+  if (w >= 640 || h >= 480) return 480;
+  return 0;
 }
 
-export function resolutionColor(height) {
-  if (!height) return 'bg-surface-700 text-text-secondary';
-  if (height >= 2160) return 'bg-purple-500/20 text-purple-300 border border-purple-500/30';
-  if (height >= 1080) return 'bg-blue-500/20 text-blue-300 border border-blue-500/30';
-  if (height >= 720) return 'bg-green-500/20 text-green-300 border border-green-500/30';
+export function resolutionLabel(height, width) {
+  const c = resolutionClass(height, width);
+  if (c == null) return 'Unknown';
+  return c >= 2160 ? '4K' : c >= 1080 ? '1080p' : c >= 720 ? '720p' : 'SD';
+}
+
+export function resolutionColor(height, width) {
+  const c = resolutionClass(height, width);
+  if (c >= 2160) return 'bg-purple-500/20 text-purple-300 border border-purple-500/30';
+  if (c >= 1080) return 'bg-blue-500/20 text-blue-300 border border-blue-500/30';
+  if (c >= 720) return 'bg-green-500/20 text-green-300 border border-green-500/30';
   return 'bg-surface-700 text-text-secondary';
 }
 

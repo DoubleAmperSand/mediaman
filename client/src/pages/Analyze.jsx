@@ -368,8 +368,8 @@ export default function Analyze() {
                         <p className="text-text-primary text-sm font-medium truncate" title={row.filename}>{row.filename}</p>
                       </td>
                       <td className="px-4 py-3">
-                        <span className={cn('px-2 py-0.5 rounded text-xs font-medium', resolutionColor(row.height))}>
-                          {resolutionLabel(row.height)}
+                        <span className={cn('px-2 py-0.5 rounded text-xs font-medium', resolutionColor(row.height, row.width))}>
+                          {resolutionLabel(row.height, row.width)}
                         </span>
                       </td>
                       <td className="px-4 py-3">

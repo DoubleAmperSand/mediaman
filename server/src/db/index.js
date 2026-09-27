@@ -2,6 +2,7 @@ import { mkdirSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { createRequire } from 'module';
+import { RES_CLASS_SQL, calcQuality } from '../lib/resolution.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const dataDir = process.env.DATA_DIR || join(__dirname, '..', '..', 'data');
@@ -141,7 +142,9 @@ try {
   }
 
   // Add new columns if upgrading from an earlier schema
-  const existingCols = db.prepare("PRAGMA table_info(media_files)").all().map(c => c.name);
+  // table_xinfo, not table_info: the latter hides generated columns, so res_class would look
+  // missing on every start and re-adding it throws "duplicate column".
+  const existingCols = db.prepare("PRAGMA table_xinfo(media_files)").all().map(c => c.name);
   const newCols = {
     audio_sync_ok:         'INTEGER DEFAULT 1',
     audio_sync_offset:     'REAL',
@@ -152,6 +155,9 @@ try {
     foreign_lang_scanned:  'INTEGER DEFAULT 0',
     verify_errors:         "TEXT DEFAULT '[]'",
     playback_issues:       "TEXT DEFAULT '[]'",
+    // Resolution tier from width *and* height — see lib/resolution.js. Computed by SQLite so
+    // filters, stats and sorting can't drift from each other.
+    res_class:             `INTEGER GENERATED ALWAYS AS (${RES_CLASS_SQL}) VIRTUAL`,
   };
   for (const [col, def] of Object.entries(newCols)) {
     if (!existingCols.includes(col)) {
@@ -160,6 +166,27 @@ try {
   }
 
   db.exec(`CREATE INDEX IF NOT EXISTS idx_media_quality ON media_files(quality_score)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_media_res_class ON media_files(res_class)`);
+
+  // One-time: quality scores used to judge bitrate by height alone, so letterboxed films were
+  // scored against the tier below (Ben-Hur, 1920×696, against SD). Recompute every score from
+  // the stored fields with the corrected tiers — no re-probe needed.
+  db.exec(`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)`);
+  if (!db.prepare("SELECT 1 FROM settings WHERE key = 'migration_rescore_by_width'").get()) {
+    const rows = db.prepare(`SELECT id, video_codec, width, height, hdr, bitrate, quality_score, quality_notes
+      FROM media_files WHERE bitrate IS NOT NULL AND bitrate > 0 AND video_codec IS NOT NULL`).all();
+    const upd = db.prepare('UPDATE media_files SET quality_score = ?, quality_notes = ? WHERE id = ?');
+    let changed = 0;
+    db.transaction(() => {
+      for (const r of rows) {
+        const { score, notes } = calcQuality({ codec: r.video_codec, width: r.width, height: r.height, hdr: r.hdr }, r.bitrate);
+        const json = JSON.stringify(notes);
+        if (score !== r.quality_score || json !== (r.quality_notes || '[]')) { upd.run(score, json, r.id); changed++; }
+      }
+      db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('migration_rescore_by_width', ?)").run(new Date().toISOString());
+    })();
+    console.log(`[db] Re-scored ${changed} of ${rows.length} files using width-aware resolution tiers`);
+  }
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS workflows (

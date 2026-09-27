@@ -239,8 +239,8 @@ export default function Foreign() {
                         )}
                       </td>
                       <td className="px-4 py-3">
-                        <span className={cn('px-2 py-0.5 rounded text-xs font-medium', resolutionColor(row.height))}>
-                          {resolutionLabel(row.height) || '—'}
+                        <span className={cn('px-2 py-0.5 rounded text-xs font-medium', resolutionColor(row.height, row.width))}>
+                          {resolutionLabel(row.height, row.width) || '—'}
                         </span>
                       </td>
                       <td className="px-4 py-3 text-text-secondary">{formatBytes(row.size)}</td>

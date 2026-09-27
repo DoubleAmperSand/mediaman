@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { X, AlertTriangle, RefreshCw } from 'lucide-react';
-import { cn } from '../lib/utils.js';
+import { cn, resolutionLabel } from '../lib/utils.js';
 
 // Codecs Chrome can play natively without transcoding
 const NATIVE_CODECS = new Set(['h264', 'avc1', 'vp8', 'vp9', 'av1']);
@@ -54,7 +54,7 @@ export default function VideoPlayer({ media, onClose }) {
           <div className="flex-1 min-w-0">
             <p className="text-text-primary text-sm font-medium truncate">{media.filename}</p>
             <p className="text-text-muted text-xs mt-0.5">
-              {media.video_codec?.toUpperCase() || '?'} · {media.height ? `${media.height}p` : '?'} · {media.library_name || ''}
+              {media.video_codec?.toUpperCase() || '?'} · {media.height ? resolutionLabel(media.height, media.width) : '?'} · {media.library_name || ''}
             </p>
           </div>
           <button onClick={onClose} className="p-1.5 text-text-muted hover:text-text-primary flex-shrink-0">

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { renameSync, existsSync } from 'fs';
 import { dirname, join } from 'path';
 import db from '../db/index.js';
+import { resolutionLabel } from '../lib/resolution.js';
 
 const router = Router();
 
@@ -52,17 +53,9 @@ function extractYear(str) {
   return m ? m[0] : null;
 }
 
-function resolutionLabel(height) {
-  if (!height) return '';
-  if (height >= 2160) return '4K';
-  if (height >= 1080) return '1080p';
-  if (height >= 720) return '720p';
-  return 'SD';
-}
-
 function applyPattern(pattern, parsed, row) {
   const ext = (row.filename.match(/(\.[^.]+)$/) || ['', ''])[1];
-  const res = resolutionLabel(row.height);
+  const res = resolutionLabel(row.width, row.height);
   const codec = (row.video_codec || '').toUpperCase();
 
   let result = pattern
@@ -92,7 +85,7 @@ export { parseFilename, applyPattern };
 router.post('/preview', (req, res) => {
   const { pattern = '{Title} ({Year})', library_id, limit = 300 } = req.body;
 
-  let query = 'SELECT id, filename, path, height, video_codec FROM media_files WHERE 1=1';
+  let query = 'SELECT id, filename, path, width, height, video_codec FROM media_files WHERE 1=1';
   const params = [];
   if (library_id) { query += ' AND library_id = ?'; params.push(library_id); }
   query += ' ORDER BY filename LIMIT ?';

@@ -19,8 +19,9 @@ router.get('/', (req, res) => {
 
   if (library_id) { conditions.push('m.library_id = ?'); params.push(library_id); }
   if (codec) { conditions.push('m.video_codec = ?'); params.push(codec); }
-  if (min_height) { conditions.push('m.height >= ?'); params.push(parseInt(min_height)); }
-  if (max_height) { conditions.push('m.height <= ?'); params.push(parseInt(max_height)); }
+  // Resolution filters compare the width-aware tier, not raw height (see lib/resolution.js).
+  if (min_height) { conditions.push('m.res_class >= ?'); params.push(parseInt(min_height)); }
+  if (max_height) { conditions.push('m.res_class <= ?'); params.push(parseInt(max_height)); }
   if (search) {
     const pattern = '%' + search.trim().replace(/\s+/g, '%') + '%';
     conditions.push('m.filename LIKE ?');
@@ -41,7 +42,7 @@ router.get('/', (req, res) => {
     FROM media_files m
     LEFT JOIN libraries l ON l.id = m.library_id
     ${where}
-    ORDER BY m.${safeSort} ${safeOrder}
+    ORDER BY ${safeSort === 'height' ? `m.res_class ${safeOrder}, m.width ${safeOrder}` : `m.${safeSort} ${safeOrder}`}
     LIMIT ? OFFSET ?
   `).all(...params, parseInt(limit), offset);
 
@@ -64,10 +65,10 @@ router.get('/stats', (req, res) => {
     SELECT
       COUNT(*) as total_files,
       SUM(size) as total_size,
-      COUNT(CASE WHEN height >= 2160 THEN 1 END) as uhd_count,
-      COUNT(CASE WHEN height >= 1080 AND height < 2160 THEN 1 END) as fhd_count,
-      COUNT(CASE WHEN height >= 720 AND height < 1080 THEN 1 END) as hd_count,
-      COUNT(CASE WHEN height < 720 AND height IS NOT NULL THEN 1 END) as sd_count,
+      COUNT(CASE WHEN res_class = 2160 THEN 1 END) as uhd_count,
+      COUNT(CASE WHEN res_class = 1080 THEN 1 END) as fhd_count,
+      COUNT(CASE WHEN res_class = 720 THEN 1 END) as hd_count,
+      COUNT(CASE WHEN res_class < 720 THEN 1 END) as sd_count,
       COUNT(CASE WHEN scanned_at IS NOT NULL THEN 1 END) as scanned_count
     FROM media_files
   `).get();
@@ -83,10 +84,10 @@ router.get('/stats', (req, res) => {
   const resolutions = db.prepare(`
     SELECT
       CASE
-        WHEN height >= 2160 THEN '4K'
-        WHEN height >= 1080 THEN '1080p'
-        WHEN height >= 720 THEN '720p'
-        WHEN height IS NULL THEN 'Unknown'
+        WHEN res_class IS NULL THEN 'Unknown'
+        WHEN res_class = 2160 THEN '4K'
+        WHEN res_class = 1080 THEN '1080p'
+        WHEN res_class = 720 THEN '720p'
         ELSE 'SD'
       END as label,
       COUNT(*) as count
@@ -203,7 +204,7 @@ router.get('/quality-report', (req, res) => {
 
   // Top encode candidates (sorted by potential savings)
   const candidates = db.prepare(`
-    SELECT id, filename, path, size, bitrate, height, video_codec,
+    SELECT id, filename, path, size, bitrate, width, height, video_codec,
            quality_score, quality_notes, audio_sync_ok, audio_sync_offset,
            library_id
     FROM media_files
@@ -287,7 +288,7 @@ router.get('/foreign-report', (req, res) => {
   const total  = db.prepare(`SELECT COUNT(*) as n FROM media_files ${where}`).get().n;
 
   const rows = db.prepare(`
-    SELECT id, filename, path, size, height, video_codec,
+    SELECT id, filename, path, size, width, height, video_codec,
            detected_language, foreign_lang_detected, foreign_lang_scanned,
            subtitle_tracks, external_subtitles
     FROM media_files
@@ -336,7 +337,7 @@ router.get('/verify-report', (req, res) => {
   const total = db.prepare(`SELECT COUNT(*) as n FROM media_files ${where}`).get().n;
 
   const rows = db.prepare(`
-    SELECT id, filename, path, size, verify_status, verified, scanned_at, height, video_codec,
+    SELECT id, filename, path, size, verify_status, verified, scanned_at, width, height, video_codec,
            verify_errors, playback_issues
     FROM media_files
     ${where}

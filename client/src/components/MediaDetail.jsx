@@ -234,8 +234,8 @@ export default function MediaDetail({ media, initialTab = 'overview', onClose, o
                 <Field label="Size" value={formatBytes(media.size)} />
                 <Field label="Duration" value={formatDuration(media.duration)} />
                 <Field label="Resolution">
-                  <span className={cn('px-2 py-0.5 rounded text-xs font-medium', resolutionColor(media.height))}>
-                    {resolutionLabel(media.height)}
+                  <span className={cn('px-2 py-0.5 rounded text-xs font-medium', resolutionColor(media.height, media.width))}>
+                    {resolutionLabel(media.height, media.width)}
                     {media.width && media.height ? ` (${media.width}×${media.height})` : ''}
                   </span>
                   {media.hdr === 1 && <span className="ml-1 px-1.5 py-0.5 rounded text-xs bg-amber-500/20 text-amber-300 border border-amber-500/30">HDR</span>}

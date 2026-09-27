@@ -11,6 +11,7 @@ import { statSync } from 'fs';
 import db from '../db/index.js';
 import { probeFile } from './ffmpeg.js';
 import { getRecentImports } from './arr.js';
+import { resolutionClass } from './resolution.js';
 import {
   scanQueue, encodeQueue,
   scanEvents,
@@ -111,7 +112,7 @@ function matchesAutoEncodeRules(probeData) {
   if (getSetting('auto_encode_enabled') !== 'true') return false;
 
   const codec  = (probeData.video?.codec || '').toLowerCase();
-  const height = probeData.video?.height || 0;
+  const tier   = resolutionClass(probeData.video?.width, probeData.video?.height) || 0;
 
   // Codec condition — empty means "any"
   const allowedCodecs = getSetting('auto_encode_codecs', '');
@@ -122,7 +123,7 @@ function matchesAutoEncodeRules(probeData) {
 
   // Minimum resolution condition — 0 means "any"
   const minHeight = parseInt(getSetting('auto_encode_min_height', '0') || '0');
-  if (minHeight > 0 && height < minHeight) return false;
+  if (minHeight > 0 && tier < minHeight) return false;
 
   return true;
 }

@@ -2,52 +2,7 @@ import { readdirSync, statSync } from 'fs';
 import { join, extname, basename } from 'path';
 import db from '../db/index.js';
 import { probeFile, isVideoFile } from '../lib/ffmpeg.js';
-
-// Benchmark bitrates (kbps) for "well-encoded" H.265 at each resolution tier
-const H265_BENCHMARKS = { 2160: 8000, 1080: 4000, 720: 2000, 480: 800, 0: 500 };
-// H.264 bloat multiplier — H.264 typically needs ~2x bitrate for same quality
-const H264_FACTOR = 2.0;
-
-function resolutionTier(height) {
-  if (!height) return 0;
-  if (height >= 2160) return 2160;
-  if (height >= 1080) return 1080;
-  if (height >= 720)  return 720;
-  if (height >= 480)  return 480;
-  return 0;
-}
-
-function calcQuality(video, bitrate) {
-  if (!video || !bitrate) return { score: null, notes: [] };
-
-  const tier = resolutionTier(video.height);
-  const h265Bench = H265_BENCHMARKS[tier] || 500;
-  const notes = [];
-
-  // Codec efficiency: H.265/AV1 are ~50% more efficient than H.264
-  const codec = video.codec?.toLowerCase() || '';
-  const isModern = codec.includes('hevc') || codec === 'hevc' || codec.includes('av1') || codec.includes('vp9');
-  const isLegacy = codec.includes('h264') || codec === 'h264' || codec.includes('mpeg') || codec.includes('xvid');
-
-  // Expected bitrate for this resolution/codec
-  const expectedBitrate = isModern ? h265Bench : h265Bench * H264_FACTOR;
-
-  // Score: how bloated is this file? 100 = perfect, lower = more bloated
-  // ratio > 1 means file is larger than benchmark
-  const ratio = bitrate / expectedBitrate;
-  let score = Math.round(Math.max(0, Math.min(100, 100 / Math.max(ratio, 0.1))));
-
-  if (isLegacy) {
-    notes.push('legacy_codec');
-    if (ratio > 1.2) notes.push('oversized_for_codec');
-  }
-  if (ratio > 2.0) notes.push('very_high_bitrate');
-  if (ratio > 1.5 && isLegacy) notes.push('h265_candidate');
-  if (video.hdr && isLegacy) notes.push('hdr_h264');
-  if (tier === 2160 && isLegacy) notes.push('4k_h264');
-
-  return { score, notes };
-}
+import { calcQuality } from '../lib/resolution.js';
 
 function detectAudioSync(probeData) {
   if (!probeData.video || !probeData.audioTracks?.length) {

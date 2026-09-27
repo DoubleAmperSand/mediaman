@@ -1,6 +1,7 @@
 import { basename } from 'path';
 import { probeFile } from './ffmpeg.js';
 import db from '../db/index.js';
+import { calcQuality } from './resolution.js';
 
 /**
  * Re-probe a file a job has just rewritten and refresh its library row.
@@ -17,6 +18,7 @@ export async function refreshMediaRow(mediaId, filePath) {
   if (!mediaId) return null;
   try {
     const info = await probeFile(filePath);
+    const quality = calcQuality(info.video, info.bitrate);
     // The path can move when a job changes container (an .mp4 re-encoded to H265 becomes
     // .mkv), so the row follows the file. `path` is UNIQUE: clear any other row already
     // claiming it, which can only be a leftover from a file that no longer exists.
@@ -28,7 +30,7 @@ export async function refreshMediaRow(mediaId, filePath) {
           bitrate = ?, fps = ?, hdr = ?,
           audio_tracks = ?, subtitle_tracks = ?, external_subtitles = ?,
           scanned_at = CURRENT_TIMESTAMP,
-          quality_score = NULL, quality_notes = '[]',
+          quality_score = ?, quality_notes = ?,
           verified = 0, verify_status = NULL
       WHERE id = ?
     `).run(
@@ -45,6 +47,8 @@ export async function refreshMediaRow(mediaId, filePath) {
       JSON.stringify(info.audioTracks || []),
       JSON.stringify(info.subtitleTracks || []),
       JSON.stringify(info.externalSubtitles || []),
+      quality.score,
+      JSON.stringify(quality.notes),
       mediaId
     );
     return info;

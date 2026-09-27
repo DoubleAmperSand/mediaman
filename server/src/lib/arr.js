@@ -2,6 +2,8 @@
 import { basename, dirname } from 'path';
 import db from '../db/index.js';
 import { makePathMapper, normalizePath } from './pathmap.js';
+import { resolutionClass } from './resolution.js';
+export { resolutionClass };
 
 async function arrFetch(baseUrl, apiKey, path) {
   const url = `${baseUrl.replace(/\/$/, '')}${path}`;
@@ -194,16 +196,6 @@ function summariseProfile(p) {
     for (const k of kids) if (k.quality?.id === p.cutoff) cutoffResolution = k.quality.resolution || 0;
   }
   return { id: p.id, name: p.name, maxResolution, cutoffResolution, upgradeAllowed: p.upgradeAllowed !== false };
-}
-
-// The resolution class of a file. Width decides as much as height: scope films are letterboxed,
-// so a 1080p Blu-ray of Alien³ is 1920×800 — by height alone it looks like 720p.
-export function resolutionClass(width, height) {
-  const w = width || 0, h = height || 0;
-  if (w >= 3200 || h >= 1800) return 2160;
-  if (w >= 1800 || h >= 1000) return 1080;
-  if (w >= 1200 || h >= 700) return 720;
-  return 480;
 }
 
 // One step up from what the file is now: anything below 1080p aims for 1080p, 1080p aims for 4K.

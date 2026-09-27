@@ -336,8 +336,8 @@ export default function Library() {
                     </div>
                   </td>
                   <td className="px-4 py-3">
-                    <span className={cn('px-2 py-0.5 rounded text-xs font-medium', resolutionColor(row.height))}>
-                      {resolutionLabel(row.height)}{row.width && row.height ? ` (${row.width}×${row.height})` : ''}
+                    <span className={cn('px-2 py-0.5 rounded text-xs font-medium', resolutionColor(row.height, row.width))}>
+                      {resolutionLabel(row.height, row.width)}{row.width && row.height ? ` (${row.width}×${row.height})` : ''}
                     </span>
                     {row.hdr === 1 && <span className="ml-1 px-1.5 py-0.5 rounded text-xs bg-amber-500/20 text-amber-300 border border-amber-500/30">HDR</span>}
                   </td>
