@@ -3,6 +3,7 @@ import { basename, dirname } from 'path';
 import db from '../db/index.js';
 import { makePathMapper, normalizePath } from './pathmap.js';
 import { resolutionClass } from './resolution.js';
+import { existsSync } from 'fs';
 export { resolutionClass };
 
 async function arrFetch(baseUrl, apiKey, path) {
@@ -89,6 +90,18 @@ async function mapperFor(svc) {
   const roots = await cached(`${svc.type}:${svc.id}:roots`, 10 * 60_000,
     () => arrRequest(svc, '/api/v3/rootfolder'));
   return makePathMapper(roots.map(r => r.path));
+}
+
+// Translate a path Radarr/Sonarr reported (their mount: /media/Movies/...) to the one MediaMan
+// can open (/Media/Movies/...). Every import they reported used to fail with ENOENT for this
+// reason. A path that already exists locally is returned untouched.
+export async function localPathFor(svc, remotePath) {
+  if (!remotePath || existsSync(remotePath)) return remotePath;
+  try {
+    return (await mapperFor(svc)).toLocal(remotePath) || remotePath;
+  } catch {
+    return remotePath;
+  }
 }
 
 export async function findMovie(localPath) {

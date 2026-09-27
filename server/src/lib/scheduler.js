@@ -10,7 +10,7 @@ import { findConflictingJob } from './job-guard.js';
 import { statSync } from 'fs';
 import db from '../db/index.js';
 import { probeFile } from './ffmpeg.js';
-import { getRecentImports } from './arr.js';
+import { getRecentImports, localPathFor } from './arr.js';
 import { resolutionClass } from './resolution.js';
 import {
   scanQueue, encodeQueue,
@@ -236,7 +236,8 @@ async function tickArr(type) {
       const imports = await getRecentImports(svc.url, svc.api_key, last || null);
       arrLastCheck[svc.id] = new Date().toISOString();
 
-      for (const filePath of imports) {
+      for (const reported of imports) {
+        const filePath = await localPathFor(svc, reported);
         console.log(`[${type}] New import from ${svc.name}: ${basename(filePath)}`);
         await probeAndProcess(filePath);
       }

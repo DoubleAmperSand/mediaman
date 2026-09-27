@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { handleArrImport } from '../lib/scheduler.js';
 import { runWorkflowsForEvent } from '../lib/workflow-engine.js';
 import db from '../db/index.js';
+import { getArrService, localPathFor } from '../lib/arr.js';
 
 const router = Router();
 
@@ -29,8 +30,11 @@ router.post('/sonarr', async (req, res) => {
     return res.json({ ok: true, skipped: true });
   }
 
-  const filePath = episodeFile?.path || renamedEpisodeFiles?.[0]?.path;
-  if (!filePath) return res.status(400).json({ error: 'No file path in payload' });
+  const reported = episodeFile?.path || renamedEpisodeFiles?.[0]?.path;
+  if (!reported) return res.status(400).json({ error: 'No file path in payload' });
+  // Sonarr sends its own mount path; the workflow lookup below needs MediaMan's.
+  const svc = getArrService('sonarr');
+  const filePath = svc ? await localPathFor(svc, reported) : reported;
 
   res.json({ ok: true });
 
@@ -51,8 +55,11 @@ router.post('/radarr', async (req, res) => {
     return res.json({ ok: true, skipped: true });
   }
 
-  const filePath = movieFile?.path;
-  if (!filePath) return res.status(400).json({ error: 'No file path in payload' });
+  const reported = movieFile?.path;
+  if (!reported) return res.status(400).json({ error: 'No file path in payload' });
+  // Radarr sends its own mount path; the workflow lookup below needs MediaMan's.
+  const svc = getArrService('radarr');
+  const filePath = svc ? await localPathFor(svc, reported) : reported;
 
   res.json({ ok: true });
 
