@@ -9,6 +9,7 @@ import { workerLabel } from '../lib/worker-label.js';
 import { blockIfConflicting, findConflictingJob } from '../lib/job-guard.js';
 import { requestCancel, clearCancel } from '../lib/job-cancel.js';
 import { explainJobError } from '../lib/error-explain.js';
+import { queueState, pauseQueue, resumeQueue } from '../lib/queue-pause.js';
 
 const router = Router();
 
@@ -59,6 +60,17 @@ router.get('/queue-stats', async (req, res) => {
 // Only terminal states are ever removed — deleting a pending or active row would orphan the
 // BullMQ job that is still running and lose the only record of it.
 const CLEARABLE = ['completed', 'failed', 'cancelled'];
+
+// Pause / resume the whole queue. Running jobs finish; nothing new starts until resumed.
+router.get('/queue-state', async (req, res) => {
+  try { res.json(await queueState()); } catch (e) { res.status(500).json({ error: e.message }); }
+});
+router.post('/pause', async (req, res) => {
+  try { res.json(await pauseQueue()); } catch (e) { res.status(500).json({ error: `Could not pause the queue: ${e.message}` }); }
+});
+router.post('/resume', async (req, res) => {
+  try { res.json(await resumeQueue()); } catch (e) { res.status(500).json({ error: `Could not resume the queue: ${e.message}` }); }
+});
 
 router.delete('/history', (req, res) => {
   const { status } = req.query;

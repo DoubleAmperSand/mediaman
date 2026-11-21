@@ -128,3 +128,39 @@ export function useInFlightJobs(type) {
 
   return { inFlight: byMedia, refresh };
 }
+
+// Whether the queue is paused, plus running/waiting counts. Live via 'queue:state' (sent when
+// someone pauses/resumes or quiet hours flips) and re-read on job lifecycle events so the
+// counts stay right. `available` is false against a server without the endpoint.
+export function useQueueState() {
+  const [state, setState] = useState({ available: false, paused: false, running: 0, waiting: 0 });
+
+  const refresh = useCallback(async () => {
+    try {
+      const s = await jobsApi.queueState();
+      setState({ available: true, ...s });
+    } catch { /* keep the last known state */ }
+  }, []);
+
+  useEffect(() => {
+    let timer = null;
+    const schedule = () => { if (!timer) timer = setTimeout(() => { timer = null; refresh(); }, 300); };
+    const onState = (s) => setState({ available: true, ...s });
+
+    refresh();
+    const events = ['job:active', 'job:completed', 'job:failed', 'job:requeued'];
+    events.forEach(e => socket.on(e, schedule));
+    socket.on('queue:state', onState);
+    socket.on('connect', schedule);
+    const poll = setInterval(refresh, 30_000);
+    return () => {
+      if (timer) clearTimeout(timer);
+      clearInterval(poll);
+      events.forEach(e => socket.off(e, schedule));
+      socket.off('queue:state', onState);
+      socket.off('connect', schedule);
+    };
+  }, [refresh]);
+
+  return { ...state, refresh, setState };
+}

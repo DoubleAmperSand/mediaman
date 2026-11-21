@@ -12,6 +12,7 @@ import db from '../db/index.js';
 import { probeFile } from './ffmpeg.js';
 import { getRecentImports, localPathFor } from './arr.js';
 import { resolutionClass } from './resolution.js';
+import { applyQuietHours } from './queue-pause.js';
 import {
   scanQueue, encodeQueue,
   scanEvents,
@@ -26,10 +27,6 @@ function getSetting(key, fallback = null) {
   return db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value ?? fallback;
 }
 
-const ALL_QUEUES = [
-  scanQueue, encodeQueue, verifyQueue, audioRemoveQueue,
-  subtitleExtQueue, foreignScanQueue, subtitleBurnQueue, audioPatchQueue, subtitleRemoveQueue
-];
 
 // ── Quiet Hours ────────────────────────────────────────────────────────────
 
@@ -54,20 +51,9 @@ function isInQuietHours() {
     : nowMin >= startMin || nowMin < endMin;
 }
 
-let quietActive = false;
-
 async function tickQuietHours() {
   try {
-    const inQuiet = isInQuietHours();
-    if (inQuiet && !quietActive) {
-      await Promise.all(ALL_QUEUES.map(q => q.pause()));
-      quietActive = true;
-      console.log('[quiet-hours] Active — queues paused');
-    } else if (!inQuiet && quietActive) {
-      await Promise.all(ALL_QUEUES.map(q => q.resume()));
-      quietActive = false;
-      console.log('[quiet-hours] Ended — queues resumed');
-    }
+    await applyQuietHours(isInQuietHours());
   } catch (err) {
     console.warn('[quiet-hours] tick failed:', err.message);
   }

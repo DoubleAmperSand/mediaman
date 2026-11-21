@@ -85,6 +85,12 @@ export const subtitleRemoveQueue  = new Queue('subtitle-remove',   { connection 
 export const trackRemoveQueue     = new Queue('track-remove',      { connection });
 export const audioSyncQueue       = new Queue('audio-sync',          { connection });
 
+// Every queue, for pausing and resuming the lot together.
+export const ALL_JOB_QUEUES = [
+  scanQueue, encodeQueue, verifyQueue, audioRemoveQueue, subtitleExtQueue, foreignScanQueue,
+  subtitleBurnQueue, audioPatchQueue, subtitleRemoveQueue, trackRemoveQueue, audioSyncQueue
+];
+
 export const scanEvents         = new QueueEvents('scan',             { connection });
 export const encodeEvents       = new QueueEvents('encode',           { connection });
 export const verifyEvents       = new QueueEvents('verify',           { connection });

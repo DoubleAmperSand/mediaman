@@ -298,9 +298,13 @@ async function startWorkers(processors) {
 async function handleCommand(cmd, value) {
   switch (cmd) {
     case 'pause':
+      // Not awaited: pause() waits for the running jobs to finish, which can take an hour,
+      // and the server gives up on this request after 8s ("Could not reach worker").
       paused = true;
-      for (const w of bullWorkers) await w.pause();
-      console.log('Workers paused');
+      Promise.all(bullWorkers.map(w => w.pause()))
+        .then(() => console.log('Workers paused — running jobs finished'))
+        .catch(e => console.warn('Pause failed:', e.message));
+      console.log('Pausing — running jobs will finish first');
       break;
     case 'resume':
       paused = false;

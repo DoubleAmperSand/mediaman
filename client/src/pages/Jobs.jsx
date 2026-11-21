@@ -2,12 +2,13 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import {
   Clock, CheckCircle2, XCircle, Loader2, ListOrdered,
   Cpu, ScanLine, Volume2, Subtitles, Film, Trash2, RefreshCw, Globe, Wrench, Flame, RotateCcw,
-  GitMerge, ChevronDown, ChevronRight, Server
+  GitMerge, ChevronDown, ChevronRight, Server, Pause, Play
 } from 'lucide-react';
 import { jobs as jobsApi, automation as automationApi } from '../lib/api.js';
 import { formatBytes, timeAgo, cn } from '../lib/utils.js';
 import socket from '../lib/socket.js';
 import JobErrorExplanation from '../components/JobErrorExplanation.jsx';
+import { useQueueState } from '../hooks/useJobEvents.js';
 
 const TYPE_META = {
   scan:               { label: 'Scan',           icon: Film,      color: 'bg-blue-500/20 text-blue-300'    },
@@ -58,6 +59,22 @@ export default function Jobs() {
   const [clearing, setClearing] = useState(false);
   const [workflowRuns, setWorkflowRuns] = useState([]);
   const startTimesRef = useRef({});
+  const queue = useQueueState();
+  const [queueBusy, setQueueBusy] = useState(false);
+  const [queueError, setQueueError] = useState('');
+
+  async function toggleQueue() {
+    setQueueBusy(true);
+    setQueueError('');
+    try {
+      const s = queue.paused ? await jobsApi.resumeQueue() : await jobsApi.pauseQueue();
+      queue.setState({ available: true, ...s });
+    } catch (err) {
+      setQueueError(err.response?.data?.error || err.message);
+    } finally {
+      setQueueBusy(false);
+    }
+  }
 
   const fetchJobs = useCallback(() => {
     setLoading(true);
@@ -197,6 +214,24 @@ export default function Jobs() {
           <p className="text-text-secondary text-sm mt-0.5">{total.toLocaleString()} total jobs</p>
         </div>
         <div className="flex items-center gap-2">
+          {queue.available && (
+            <button
+              onClick={toggleQueue}
+              disabled={queueBusy}
+              title={queue.paused
+                ? 'Start taking jobs from the queue again'
+                : 'Let running jobs finish, but start nothing new until you resume'}
+              className={cn(
+                'flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors disabled:opacity-50',
+                queue.paused
+                  ? 'bg-green-600 hover:bg-green-500 text-white'
+                  : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300'
+              )}
+            >
+              {queueBusy ? <Loader2 size={14} className="animate-spin" /> : queue.paused ? <Play size={14} /> : <Pause size={14} />}
+              {queue.paused ? 'Resume queue' : 'Pause queue'}
+            </button>
+          )}
           <button
             onClick={clearHistory}
             disabled={clearing || done.length === 0}
@@ -215,6 +250,27 @@ export default function Jobs() {
           </button>
         </div>
       </div>
+
+      {queueError && <p className="text-red-400 text-sm">{queueError}</p>}
+      {queue.paused && (
+        <div className="flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3">
+          <Pause size={16} className="text-amber-300 mt-0.5 flex-shrink-0" />
+          <div className="text-sm">
+            <p className="text-amber-200 font-medium">
+              Queue paused{queue.reason === 'quiet-hours' ? ' for quiet hours' : ''}
+            </p>
+            <p className="text-text-secondary text-xs mt-0.5">
+              {queue.running > 0
+                ? `${queue.running} running job${queue.running === 1 ? '' : 's'} will finish normally. `
+                : 'Everything that was running has finished. '}
+              {queue.waiting > 0
+                ? `${queue.waiting} waiting job${queue.waiting === 1 ? '' : 's'} won't start until you resume.`
+                : 'Nothing is waiting.'}
+              {queue.reason === 'quiet-hours' && ' It resumes by itself when quiet hours end.'}
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Tabs */}
       <div className="flex gap-1 bg-surface-800 border border-border rounded-lg p-1 w-fit">

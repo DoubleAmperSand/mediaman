@@ -38,6 +38,7 @@ import { publishTransferLimit } from './lib/transfer-lock.js';
 import { refreshMediaRow } from './lib/media-row.js';
 import { notify } from './lib/notifications.js';
 import { initScheduler } from './lib/scheduler.js';
+import { setQueueStateNotifier } from './lib/queue-pause.js';
 import { startDiscoveryBroadcast } from './lib/discovery.js';
 import { advanceWorkflowOnJobComplete, failWorkflowOnJobFailed } from './lib/workflow-engine.js';
 import { workerLabel } from './lib/worker-label.js';
@@ -459,5 +460,6 @@ httpServer.listen(PORT, () => {
   console.log(`MediaMan server running on http://localhost:${PORT}`);
   // Follow Radarr/Sonarr upgrade requests through search → download → import.
   setUpgradeNotifier((evt) => io.emit('upgrade:update', evt));
+  setQueueStateNotifier((state) => io.emit('queue:state', state));
   startUpgradeTracker();
 });
