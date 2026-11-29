@@ -26,8 +26,14 @@ function normalizeUrl(raw, defaultScheme) {
   if (typeof raw !== 'string') return raw;
   let s = raw.trim();
   if (!s) return '';
+  // Repair a URL already broken by the old rule: "redis::<pw>@host" → "redis://:<pw>@host".
+  s = s.replace(/^([a-z][a-z0-9+.-]*):(:[^/@]*@)/i, '$1://$2');
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) s = `${defaultScheme}://${s}`;
-  s = s.replace(/\/+(?=:\d)/, '');   // host/:6379 → host:6379
+  // Only look after "scheme://": a password right after it ("redis://:8f3a…@host") starts
+  // with ":<digit>" too, and stripping that "//" turned the URL into "redis::8f3a…" — which
+  // then no longer parsed, so the worker could reach no queue at all.
+  const at = s.indexOf('://') + 3;
+  s = s.slice(0, at) + s.slice(at).replace(/\/+(?=:\d+(?:\/|$))/, '');   // host/:6379 → host:6379
   s = s.replace(/\/+$/, '');         // drop trailing slashes
   try { new URL(s); } catch { return raw.trim(); }  // keep the original if still unparseable
   return s;
