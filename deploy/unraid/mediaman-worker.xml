@@ -13,8 +13,8 @@
   </Overview>
   <Category>MediaApp:</Category>
   <WebUI>http://[IP]:[PORT:4000]/</WebUI>
-  <TemplateURL>https://raw.githubusercontent.com/DoubleAmperSand/mediaman/main/mediaflow/deploy/unraid/mediaman-worker.xml</TemplateURL>
-  <Icon>https://raw.githubusercontent.com/DoubleAmperSand/mediaman/main/mediaflow/client/public/icon.svg</Icon>
+  <TemplateURL>https://raw.githubusercontent.com/DoubleAmperSand/mediaman/main/deploy/unraid/mediaman-worker.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/DoubleAmperSand/mediaman/main/client/public/icon.svg</Icon>
   <ExtraParams>--restart=unless-stopped --network=host</ExtraParams>
   <PostArgs/>
   <CPUset/>

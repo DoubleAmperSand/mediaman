@@ -1,0 +1,56 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>MediaMan</Name>
+  <Repository>ghcr.io/doubleampersand/mediaman:latest</Repository>
+  <Registry>https://github.com/DoubleAmperSand/mediaman/pkgs/container/mediaman</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/DoubleAmperSand/mediaman</Support>
+  <Project>https://github.com/DoubleAmperSand/mediaman</Project>
+  <Overview>
+    MediaMan server: library scanning, analysis, encoding (NVENC), audio/subtitle tools, Radarr/Sonarr/Plex integration, and the job queue that remote MediaMan workers pull from.&#xD;
+    &#xD;
+    Requires a Redis server (REDIS_URL) and the Nvidia Driver plugin for GPU encoding. Media paths inside the container must match the paths your library was scanned with (/Media).
+  </Overview>
+  <Category>MediaApp:Video Tools:</Category>
+  <WebUI>http://[IP]:[PORT:8080]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/DoubleAmperSand/mediaman/main/deploy/unraid/mediaman.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/DoubleAmperSand/mediaman/main/client/public/icon.svg</Icon>
+  <ExtraParams>--runtime=nvidia</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <DateInstalled/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires>Nvidia Driver plugin (for NVENC). Unassigned Devices plugin if your media is on another machine (mount the share, then point "Media" at /mnt/remotes/...).</Requires>
+
+  <Config Name="Web UI port" Target="8080" Default="9052" Mode="tcp" Description="Port for the MediaMan web UI and API. Workers use http://this-server-ip:PORT as their SERVER_URL." Type="Port" Display="always" Required="true" Mask="false">9052</Config>
+
+  <Config Name="Media" Target="/Media" Default="/mnt/remotes/192.168.1.5_Media" Mode="rw,slave" Description="Your media share. MUST be mounted at /Media in the container: every file in the library is stored as /Media/... and Radarr/Sonarr paths are translated to it. For a share on another machine, mount it with Unassigned Devices first (it appears under /mnt/remotes/)." Type="Path" Display="always" Required="true" Mask="false">/mnt/remotes/192.168.1.5_Media</Config>
+
+  <Config Name="App data" Target="/app/data" Default="/mnt/user/appdata/mediaman" Mode="rw" Description="Database (mediaflow.db), settings, service keys and history. Copy your existing mediaflow.db here before the first start." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/mediaman</Config>
+
+  <Config Name="Encode scratch" Target="/tmp/mediaman-work" Default="/mnt/cache/mediaman-work" Mode="rw" Description="Working space for encodes (a full copy of each film while it's encoded, 20-50 GB each). Put it on a fast cache pool, not the array. Without this it fills the docker image." Type="Path" Display="always" Required="true" Mask="false">/mnt/cache/mediaman-work</Config>
+
+  <Config Name="REDIS_URL" Target="REDIS_URL" Default="redis://192.168.1.36:6379" Mode="" Description="Redis server holding the job queue. Workers must use the same one." Type="Variable" Display="always" Required="true" Mask="false">redis://192.168.1.36:6379</Config>
+
+  <Config Name="JWT_SECRET" Target="JWT_SECRET" Default="" Mode="" Description="Signs login sessions. Required. Reuse the value from the old install to stay logged in; otherwise any long random string (openssl rand -hex 32)." Type="Variable" Display="always" Required="true" Mask="true"></Config>
+
+  <Config Name="ADMIN_USERNAME" Target="ADMIN_USERNAME" Default="" Mode="" Description="Creates this admin user on first start if it doesn't exist yet. Optional once your database (with its users) has been copied over." Type="Variable" Display="always" Required="false" Mask="false"></Config>
+
+  <Config Name="ADMIN_PASSWORD" Target="ADMIN_PASSWORD" Default="" Mode="" Description="Password for ADMIN_USERNAME (first start only)." Type="Variable" Display="always" Required="false" Mask="true"></Config>
+
+  <Config Name="WORKER_SECRET" Target="WORKER_SECRET" Default="" Mode="" Description="Shared secret for workers. Optional: it's stored in the database, so a copied database keeps your paired workers working." Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+
+  <Config Name="NVIDIA_VISIBLE_DEVICES" Target="NVIDIA_VISIBLE_DEVICES" Default="all" Mode="" Description="Which GPUs to expose: all, or a GPU UUID from the Nvidia Driver plugin page." Type="Variable" Display="always" Required="false" Mask="false">all</Config>
+
+  <Config Name="NVIDIA_DRIVER_CAPABILITIES" Target="NVIDIA_DRIVER_CAPABILITIES" Default="video,compute,utility" Mode="" Description="Leave as is: 'video' is what enables NVENC/NVDEC." Type="Variable" Display="advanced" Required="false" Mask="false">video,compute,utility</Config>
+
+  <Config Name="PORT" Target="PORT" Default="8080" Mode="" Description="Port inside the container. Leave at 8080; change the Web UI port above instead." Type="Variable" Display="advanced" Required="false" Mask="false">8080</Config>
+
+  <Config Name="DATA_DIR" Target="DATA_DIR" Default="/app/data" Mode="" Description="Leave as is." Type="Variable" Display="advanced" Required="false" Mask="false">/app/data</Config>
+
+  <Config Name="TZ" Target="TZ" Default="" Mode="" Description="Your time zone, e.g. Pacific/Auckland. Quiet hours and the weekly scan run on this clock; blank means UTC (what the dev install used)." Type="Variable" Display="always" Required="false" Mask="false"></Config>
+</Container>

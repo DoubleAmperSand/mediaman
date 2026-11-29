@@ -52,9 +52,13 @@ COPY server/src ./src
 COPY --from=client-build /client/dist ./public
 
 ENV NODE_ENV=production
+# Listen on 8080 and keep the database in /app/data (mount a host folder there) unless the
+# deployment says otherwise. Without DATA_DIR the database landed in /data, outside any mount.
+ENV PORT=8080
+ENV DATA_DIR=/app/data
 # Tell the NVIDIA runtime which driver capabilities to expose
 ENV NVIDIA_DRIVER_CAPABILITIES=video,compute,utility
 ENV NVIDIA_VISIBLE_DEVICES=all
 
-EXPOSE 3001
+EXPOSE 8080
 CMD ["node", "src/index.js"]

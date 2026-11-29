@@ -1,6 +1,6 @@
 #!/bin/sh
 # MediaMan Worker — one-line installer
-# Usage: curl -fsSL https://raw.githubusercontent.com/DoubleAmperSand/mediaman/main/mediaflow/deploy/install.sh | sh
+# Usage: curl -fsSL https://raw.githubusercontent.com/DoubleAmperSand/mediaman/main/deploy/install.sh | sh
 # Or with GPU: HAS_GPU=true curl -fsSL ... | sh
 
 set -e

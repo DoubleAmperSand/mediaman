@@ -1,5 +1,7 @@
 # MediaMan Worker — Deployment Guide
 
+> Installing the **server** itself on Unraid? See [SERVER-UNRAID.md](SERVER-UNRAID.md).
+
 Workers are lightweight containers that connect to your MediaMan server and process jobs
 (encoding, verification, audio sync, etc.) in parallel. Each machine you add becomes a
 processing node — the server distributes work automatically via the shared job queue.
@@ -69,10 +71,10 @@ Then set `HAS_GPU=true` in the environment variables.
 
 ```bash
 # CPU
-curl -fsSL https://raw.githubusercontent.com/DoubleAmperSand/mediaman/main/mediaflow/deploy/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/DoubleAmperSand/mediaman/main/deploy/install.sh | sh
 
 # GPU (NVIDIA)
-HAS_GPU=true curl -fsSL https://raw.githubusercontent.com/DoubleAmperSand/mediaman/main/mediaflow/deploy/install.sh | sh
+HAS_GPU=true curl -fsSL https://raw.githubusercontent.com/DoubleAmperSand/mediaman/main/deploy/install.sh | sh
 
 # With explicit server URL (skip auto-discovery)
 SERVER_URL=http://192.168.1.116:3001 REDIS_URL=redis://192.168.1.116:6379 HAS_GPU=true \
@@ -85,7 +87,7 @@ SERVER_URL=http://192.168.1.116:3001 REDIS_URL=redis://192.168.1.116:6379 HAS_GP
 
 ```bash
 # Download
-curl -fsSL https://raw.githubusercontent.com/DoubleAmperSand/mediaman/main/mediaflow/deploy/generic/docker-compose.yml -o docker-compose.yml
+curl -fsSL https://raw.githubusercontent.com/DoubleAmperSand/mediaman/main/deploy/generic/docker-compose.yml -o docker-compose.yml
 
 # CPU worker
 docker compose up -d
@@ -147,8 +149,8 @@ From the MediaMan **Workers** page you can:
 
 ```bash
 # From repo root — GPU image
-docker build -f mediaflow/worker/Dockerfile -t mediaman-worker .
+docker build -f worker/Dockerfile -t mediaman-worker .
 
 # CPU image
-docker build -f mediaflow/worker/Dockerfile.cpu -t mediaman-worker:cpu .
+docker build -f worker/Dockerfile.cpu -t mediaman-worker:cpu .
 ```

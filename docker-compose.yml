@@ -1,38 +1,42 @@
-services:
-  # ── Optional bundled Redis ────────────────────────────────────────────────
-  # Only starts if you explicitly request it:
-  #   docker compose --profile with-redis up -d --build
-  #
-  # If you already have Redis running (e.g. as a separate Unraid container),
-  # just leave REDIS_URL pointing at it and skip this profile entirely.
-  redis:
-    image: redis:7-alpine
-    profiles: [with-redis]
-    restart: unless-stopped
-    ports:
-      - "6379:6379"
-    volumes:
-      - redis_data:/data
-    command: redis-server --appendonly yes
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 5
+# MediaMan server — runs the published image built by GitHub Actions on every push to main.
+#
+# Unraid: prefer the template (deploy/unraid/mediaman.xml); see deploy/SERVER-UNRAID.md.
+# This file is for the Compose Manager plugin or any other Docker host.
+#
+# Put the settings in a .env file next to this one (never commit it):
+#
+#   MEDIA_HOST_DIR=/mnt/remotes/192.168.1.5_Media   # the media share, as seen on this host
+#   DATA_HOST_DIR=/mnt/user/appdata/mediaman         # database + settings (copy mediaflow.db here)
+#   WORK_HOST_DIR=/mnt/cache/mediaman-work           # encode scratch space: fast disk, lots of room
+#   HOST_PORT=9052
+#   REDIS_URL=redis://192.168.1.36:6379
+#   JWT_SECRET=...                                    # reuse the old install's to stay logged in
+#   TZ=Pacific/Auckland
+#
+# First run / update:  docker compose pull && docker compose up -d
+# Build from source instead:  docker compose up -d --build   (uncomment `build:` below)
 
+services:
   server:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: ghcr.io/doubleampersand/mediaman:latest
+    # build:
+    #   context: .
+    #   dockerfile: Dockerfile
+    container_name: MediaMan
     ports:
-      - "9052:8080"    # host 9052 → container 8080
+      - "${HOST_PORT:-9052}:8080"
     volumes:
-      - /mnt/user:/mnt/user:rw   # Unraid array
-      - ./data:/app/data          # SQLite database + config — persists across rebuilds
+      # Must be /Media inside the container: the library stores every file as /Media/...
+      - ${MEDIA_HOST_DIR:?set MEDIA_HOST_DIR to your media share}:/Media:rw,slave
+      - ${DATA_HOST_DIR:-./data}:/app/data
+      - ${WORK_HOST_DIR:-./work}:/tmp/mediaman-work
     environment:
-      # Point at your existing Redis container.
-      # Override with: REDIS_URL=redis://other-host:6379 docker compose up -d
-      - REDIS_URL=${REDIS_URL:-redis://192.168.1.116:6379}
+      - REDIS_URL=${REDIS_URL:?set REDIS_URL}
+      - JWT_SECRET=${JWT_SECRET:?set JWT_SECRET}
+      - ADMIN_USERNAME=${ADMIN_USERNAME:-}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
+      - WORKER_SECRET=${WORKER_SECRET:-}
+      - TZ=${TZ:-}
       - PORT=8080
       - DATA_DIR=/app/data
       - NVIDIA_DRIVER_CAPABILITIES=video,compute,utility
@@ -42,20 +46,19 @@ services:
         reservations:
           devices:
             - driver: nvidia
-              capabilities: [gpu, video]
+              count: all
+              capabilities: [gpu, video, compute, utility]
     restart: unless-stopped
+
+  # Optional bundled Redis, for a machine that has none:
+  #   docker compose --profile with-redis up -d   (then REDIS_URL=redis://redis:6379)
+  redis:
+    image: redis:7-alpine
+    profiles: [with-redis]
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
 
 volumes:
   redis_data:
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Normal deploy (uses your existing Redis):
-#   docker compose up -d --build
-#
-# Deploy with bundled Redis (fresh machine, no Redis installed):
-#   docker compose --profile with-redis up -d --build
-#
-# Your scan results, settings, and library config live in ./data on the host.
-# They are never touched by image rebuilds or `docker compose down`.
-# Only `docker compose down -v` + `rm -rf ./data` would wipe them.
-# ─────────────────────────────────────────────────────────────────────────────
