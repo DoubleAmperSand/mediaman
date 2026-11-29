@@ -22,6 +22,17 @@ RUN apt-get update && \
         nodejs python3 make g++ && \
     rm -rf /var/lib/apt/lists/*
 
+# Bundled Redis 7 for the job queue, from Redis's own repository (Ubuntu 22.04 ships 6.0,
+# older than BullMQ wants). Only started when no external REDIS_URL is given.
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends gnupg lsb-release; \
+    curl -fsSL https://packages.redis.io/gpg | gpg --dearmor -o /usr/share/keyrings/redis-archive-keyring.gpg; \
+    echo "deb [signed-by=/usr/share/keyrings/redis-archive-keyring.gpg] https://packages.redis.io/deb $(lsb_release -cs) main" > /etc/apt/sources.list.d/redis.list; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends redis-server; \
+    rm -rf /var/lib/apt/lists/*
+
 # FFmpeg with NVENC/NVDEC. Use the BtbN static "gpl" build rather than Ubuntu's apt ffmpeg:
 # it is current (matches the dev binary at /workspace/bin), reliably ships the *_nvenc
 # encoders, and dlopen's the host's libnvidia-encode at runtime — which the NVIDIA container
@@ -56,9 +67,17 @@ ENV NODE_ENV=production
 # deployment says otherwise. Without DATA_DIR the database landed in /data, outside any mount.
 ENV PORT=8080
 ENV DATA_DIR=/app/data
+# Encode scratch lives in the app-data folder so it's on a real disk, not the docker image.
+ENV MEDIAMAN_WORK_DIR=/app/data/work
 # Tell the NVIDIA runtime which driver capabilities to expose
 ENV NVIDIA_DRIVER_CAPABILITIES=video,compute,utility
 ENV NVIDIA_VISIBLE_DEVICES=all
 
-EXPOSE 8080
-CMD ["node", "src/index.js"]
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+
+# 8080 = web UI and API; 6379 = the bundled Redis, which remote workers connect to.
+EXPOSE 8080 6379
+VOLUME ["/app/data"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+  CMD curl -fsS http://127.0.0.1:${PORT}/api/health >/dev/null || exit 1
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]

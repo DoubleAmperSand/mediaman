@@ -32,6 +32,15 @@ export function AuthProvider({ children }) {
     return user;
   };
 
+  // First run: create the admin account and sign straight in.
+  const setup = async (username, password) => {
+    const { token, user } = await authApi.setup(username, password);
+    localStorage.setItem('mm_token', token);
+    setUser(user);
+    setMustChange(false);
+    return user;
+  };
+
   const logout = () => {
     localStorage.removeItem('mm_token');
     setUser(null);
@@ -43,7 +52,7 @@ export function AuthProvider({ children }) {
   const updateUser = (partial) => setUser(u => ({ ...u, ...partial }));
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout, mustChangePassword, clearMustChange, updateUser }}>
+    <AuthContext.Provider value={{ user, loading, login, setup, logout, mustChangePassword, clearMustChange, updateUser }}>
       {children}
     </AuthContext.Provider>
   );

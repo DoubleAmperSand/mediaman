@@ -1,5 +1,6 @@
 import { createSocket } from 'dgram';
 import { networkInterfaces } from 'os';
+import { broadcastRedisUrl } from './redis-url.js';
 
 const MULTICAST_ADDR = '239.255.42.42';
 const DISCOVERY_PORT = 7654;
@@ -22,12 +23,15 @@ export function startDiscoveryBroadcast(port = 3001) {
     try { socket.addMembership(MULTICAST_ADDR); } catch (_) {}
   });
 
+  // No password ever goes out on multicast. A worker on a password-protected Redis (the
+  // bundled one) gets the full address when it pairs instead.
+  const host = getLocalIp();
   const payload = Buffer.from(JSON.stringify({
     type:    'mediaman-server',
     name:    'MediaMan',
-    host:    getLocalIp(),
+    host,
     port,
-    redisUrl: process.env.REDIS_URL || null
+    redisUrl: broadcastRedisUrl(host)
   }));
 
   function broadcast() {

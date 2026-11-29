@@ -769,6 +769,13 @@ function startConfigServer(state) {
         cfg.serverMediaPath = data.mediaRoot;
         console.log(`[pair] adopted serverMediaPath=${data.mediaRoot} from server`);
       }
+      // The server tells us where its job queue is (its bundled Redis, with the password, or
+      // the external one it uses), so nobody has to type a Redis address into a worker.
+      if (data.redisUrl && data.redisUrl !== cfg.redisUrl) {
+        cfg.redisUrl = data.redisUrl;
+        process.env.REDIS_URL = data.redisUrl;
+        console.log(`[pair] adopted the server's Redis at ${data.redisUrl.replace(/\/\/[^@]*@/, '//***@')}`);
+      }
       saveConfig(cfg);
       res.json({ ok: true });
       setTimeout(async () => {

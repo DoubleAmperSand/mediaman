@@ -30,10 +30,15 @@ const SENSITIVE_KEYS = new Set([
   'plex_token', 'notif_telegram_token', 'sonarr_api_key', 'radarr_api_key', 'webhook_secret',
 ]);
 
+// Never sent to the browser at all: the session signing key and the worker secret (which has
+// its own endpoint that only says whether one is set).
+const HIDDEN_KEYS = new Set(['jwt_secret', 'worker_secret']);
+
 router.get('/', (req, res) => {
   const rows = db.prepare('SELECT key, value FROM settings').all();
   const out = {};
   for (const row of rows) {
+    if (HIDDEN_KEYS.has(row.key)) continue;
     out[row.key] = SENSITIVE_KEYS.has(row.key) && row.value
       ? `${row.value.slice(0, 4)}${'•'.repeat(Math.max(0, row.value.length - 4))}`
       : row.value;

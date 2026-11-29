@@ -8,8 +8,7 @@ import { fileURLToPath } from 'url';
 import { existsSync } from 'fs';
 
 import db from './db/index.js';
-import { requireAuth, isAuthEnabled } from './lib/auth.js';
-import jwt from 'jsonwebtoken';
+import { requireAuth, isAuthEnabled, verifyToken } from './lib/auth.js';
 import authRouter, { seedAdminUser } from './api/auth.js';
 import librariesRouter from './api/libraries.js';
 import mediaRouter from './api/media.js';
@@ -78,7 +77,7 @@ io.use((socket, next) => {
   const token = socket.handshake.auth?.token || socket.handshake.headers?.authorization?.replace('Bearer ', '');
   if (!token) return next(new Error('Authentication required'));
   try {
-    jwt.verify(token, process.env.JWT_SECRET);
+    verifyToken(token);
     next();
   } catch {
     next(new Error('Invalid or expired token'));

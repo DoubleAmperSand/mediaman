@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { Film, HardDrive, Tv, Activity, CheckCircle2, XCircle, AlertTriangle, RefreshCw, Database, Cpu, FolderOpen, Zap, Server } from 'lucide-react';
 import { PieChart, Pie, Cell, Tooltip, BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Legend } from 'recharts';
 import StatCard from '../components/StatCard.jsx';
+import GettingStarted from '../components/GettingStarted.jsx';
 import { media as mediaApi, jobs as jobsApi, healthDetailed } from '../lib/api.js';
 import { useJobComplete } from '../hooks/useJobEvents.js';
 import { formatBytes, timeAgo } from '../lib/utils.js';
@@ -50,6 +51,8 @@ export default function Dashboard() {
         <h1 className="text-xl font-bold text-text-primary">Dashboard</h1>
         <p className="text-text-secondary text-sm mt-0.5">Overview of your media library</p>
       </div>
+
+      <GettingStarted stats={stats} health={sysHealth} />
 
       {/* Stats */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">

@@ -111,6 +111,8 @@ export const browse = {
 
 export const auth = {
   login:                 (username, password)           => api.post('/auth/login', { username, password }).then(r => r.data),
+  status:                ()                             => api.get('/auth/status').then(r => r.data),
+  setup:                 (username, password)           => api.post('/auth/setup', { username, password }).then(r => r.data),
   me:                    ()                             => api.get('/auth/me').then(r => r.data),
   config:                ()                             => api.get('/auth/config').then(r => r.data),
   setConfig:             (data)                         => api.put('/auth/config', data).then(r => r.data),

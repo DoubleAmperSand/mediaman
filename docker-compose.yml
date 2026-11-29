@@ -1,46 +1,30 @@
-# MediaMan server — runs the published image built by GitHub Actions on every push to main.
+# MediaMan server — the published image, built by GitHub Actions on every push to main.
 #
-# Unraid: prefer the template (deploy/unraid/mediaman.xml); see deploy/SERVER-UNRAID.md.
-# This file is for the Compose Manager plugin or any other Docker host.
+#   1. Set MEDIA_DIR below (or in a .env file) to your media folder.
+#   2. docker compose up -d
+#   3. Open http://<this-host>:9052 and create your admin account.
 #
-# Put the settings in a .env file next to this one (never commit it):
+# Everything else is created on first start: the database, the session key, the built-in
+# job queue (Redis, password-protected) and the encode scratch space, all inside ./data.
+# Update: docker compose pull && docker compose up -d   (pause the queue in Jobs first)
 #
-#   MEDIA_HOST_DIR=/mnt/remotes/192.168.1.5_Media   # the media share, as seen on this host
-#   DATA_HOST_DIR=/mnt/user/appdata/mediaman         # database + settings (copy mediaflow.db here)
-#   WORK_HOST_DIR=/mnt/cache/mediaman-work           # encode scratch space: fast disk, lots of room
-#   HOST_PORT=9052
-#   REDIS_URL=redis://192.168.1.36:6379
-#   JWT_SECRET=...                                    # reuse the old install's to stay logged in
-#   TZ=Pacific/Auckland
-#
-# First run / update:  docker compose pull && docker compose up -d
-# Build from source instead:  docker compose up -d --build   (uncomment `build:` below)
+# Unraid: use the template instead (deploy/unraid/mediaman.xml).
 
 services:
-  server:
+  mediaman:
     image: ghcr.io/doubleampersand/mediaman:latest
-    # build:
-    #   context: .
-    #   dockerfile: Dockerfile
-    container_name: MediaMan
+    container_name: mediaman
+    restart: unless-stopped
     ports:
-      - "${HOST_PORT:-9052}:8080"
+      - "9052:8080"   # web UI
+      - "6379:6379"   # built-in job queue, for workers on other machines (remove if none)
     volumes:
-      # Must be /Media inside the container: the library stores every file as /Media/...
-      - ${MEDIA_HOST_DIR:?set MEDIA_HOST_DIR to your media share}:/Media:rw,slave
-      - ${DATA_HOST_DIR:-./data}:/app/data
-      - ${WORK_HOST_DIR:-./work}:/tmp/mediaman-work
+      - ${MEDIA_DIR:-/srv/media}:/Media:rw   # your media; add libraries under /Media in the UI
+      - ./data:/app/data                     # database, settings, queue, encode scratch
     environment:
-      - REDIS_URL=${REDIS_URL:?set REDIS_URL}
-      - JWT_SECRET=${JWT_SECRET:?set JWT_SECRET}
-      - ADMIN_USERNAME=${ADMIN_USERNAME:-}
-      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
-      - WORKER_SECRET=${WORKER_SECRET:-}
       - TZ=${TZ:-}
-      - PORT=8080
-      - DATA_DIR=/app/data
-      - NVIDIA_DRIVER_CAPABILITIES=video,compute,utility
-      - NVIDIA_VISIBLE_DEVICES=all
+      # - REDIS_URL=redis://your-redis:6379   # only to use your own Redis instead
+    # NVIDIA GPU (needs the NVIDIA Container Toolkit). Delete this block for CPU-only.
     deploy:
       resources:
         reservations:
@@ -48,17 +32,3 @@ services:
             - driver: nvidia
               count: all
               capabilities: [gpu, video, compute, utility]
-    restart: unless-stopped
-
-  # Optional bundled Redis, for a machine that has none:
-  #   docker compose --profile with-redis up -d   (then REDIS_URL=redis://redis:6379)
-  redis:
-    image: redis:7-alpine
-    profiles: [with-redis]
-    restart: unless-stopped
-    volumes:
-      - redis_data:/data
-    command: redis-server --appendonly yes
-
-volumes:
-  redis_data:

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { randomBytes } from 'crypto';
 import db from '../db/index.js';
+import { publicRedisUrl } from '../lib/redis-url.js';
 import { requireAuth, requireWorkerAuth, requireWorkerSecret, generateWorkerToken } from '../lib/auth.js';
 
 const router = Router();
@@ -137,7 +138,8 @@ router.post('/pair', (req, res) => {
     db.prepare("INSERT INTO workers (id, name, token) VALUES (?, ?, ?)").run(workerId, workerName || workerId, token);
   }
 
-  res.json({ ok: true, token, mediaRoot: serverMediaRoot() });
+  // The worker reached us at req.hostname, so that's where it can reach a bundled Redis too.
+  res.json({ ok: true, token, mediaRoot: serverMediaRoot(), redisUrl: publicRedisUrl(req.hostname) });
 });
 
 export default router;

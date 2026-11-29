@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { randomBytes } from 'crypto';
 import bcrypt from 'bcryptjs';
 import rateLimit from 'express-rate-limit';
-import { requireAuth, generateToken, isAuthEnabled, ensureWorkerSecret } from '../lib/auth.js';
+import { requireAuth, generateToken, isAuthEnabled, ensureWorkerSecret, needsSetup } from '../lib/auth.js';
 import db from '../db/index.js';
 
 const router = Router();
@@ -20,7 +20,7 @@ export function seedAdminUser() {
   const username = process.env.ADMIN_USERNAME;
   const password = process.env.ADMIN_PASSWORD;
   if (!username || !password) {
-    console.warn('[auth] ADMIN_USERNAME / ADMIN_PASSWORD not set — no default admin created');
+    if (needsSetup()) console.log('[auth] No accounts yet — open the web UI to create the admin account');
     return;
   }
   const existing = db.prepare('SELECT id FROM users WHERE username = ?').get(username);
@@ -42,6 +42,38 @@ export function seedAdminUser() {
     ensureWorkerSecret(); // auto-generate if none set
   }
 }
+
+// ── First-run setup ──────────────────────────────────────────────────────────
+// A fresh install has no accounts. The browser asks /status, and if setup is needed shows a
+// "create your admin account" form instead of the sign-in form. /setup only works while there
+// are no accounts at all, so it can't be used to add a second admin later.
+router.get('/status', (req, res) => {
+  res.json({ setupRequired: needsSetup(), authEnabled: isAuthEnabled() });
+});
+
+router.post('/setup', loginLimiter, async (req, res) => {
+  const username = String(req.body?.username || '').trim();
+  const password = String(req.body?.password || '');
+  if (!needsSetup()) return res.status(409).json({ error: 'MediaMan is already set up. Sign in instead.' });
+  if (!/^[\w.@-]{3,32}$/.test(username)) {
+    return res.status(400).json({ error: 'Username must be 3-32 letters, numbers, dots, dashes or underscores' });
+  }
+  if (password.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
+
+  const hash = await bcrypt.hash(password, 12);
+  // Re-check inside a transaction: two browsers submitting at once must not both win.
+  const created = db.transaction(() => {
+    if (!needsSetup()) return null;
+    return db.prepare('INSERT INTO users (username, password_hash, must_change_password) VALUES (?, ?, 0)')
+      .run(username, hash).lastInsertRowid;
+  })();
+  if (!created) return res.status(409).json({ error: 'MediaMan is already set up. Sign in instead.' });
+
+  ensureWorkerSecret();
+  console.log(`[auth] Admin account "${username}" created through first-run setup`);
+  const token = generateToken({ id: Number(created), username });
+  res.json({ token, user: { id: Number(created), username, must_change_password: false } });
+});
 
 router.post('/login', loginLimiter, async (req, res) => {
   const { username, password } = req.body;

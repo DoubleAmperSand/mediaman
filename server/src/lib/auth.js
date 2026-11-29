@@ -2,13 +2,31 @@ import jwt from 'jsonwebtoken';
 import { randomBytes } from 'crypto';
 import db from '../db/index.js';
 
-if (!process.env.JWT_SECRET) {
-  console.error('\n[FATAL] JWT_SECRET environment variable is not set.');
-  console.error('        Add JWT_SECRET=<random-64-char-hex> to your .env file.\n');
-  process.exit(1);
+// The key that signs login sessions. JWT_SECRET from the environment wins (existing installs
+// keep their sessions); otherwise one is generated on first start and kept in the database,
+// so a fresh install needs no secret typed in anywhere.
+function loadJwtSecret() {
+  if (process.env.JWT_SECRET) return process.env.JWT_SECRET;
+  const row = db.prepare("SELECT value FROM settings WHERE key = 'jwt_secret'").get();
+  if (row?.value) return row.value;
+  const secret = randomBytes(48).toString('hex');
+  db.prepare("INSERT INTO settings (key, value) VALUES ('jwt_secret', ?)").run(secret);
+  console.log('[auth] Generated a session signing key (kept in the database)');
+  return secret;
 }
 
-const JWT_SECRET = process.env.JWT_SECRET;
+const JWT_SECRET = loadJwtSecret();
+
+export function verifyToken(token) {
+  return jwt.verify(token, JWT_SECRET);
+}
+
+// No accounts yet: the first visitor creates the admin account in the browser.
+export function needsSetup() {
+  try {
+    return db.prepare('SELECT COUNT(*) n FROM users').get().n === 0;
+  } catch { return false; }
+}
 
 export function isAuthEnabled() {
   try {

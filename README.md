@@ -114,75 +114,49 @@ MediaMan gives you a single dashboard to scan your media library, transcode to m
 
 ## Requirements
 
-- **Docker** and **Docker Compose** on the host machine
-- **Redis** — either an existing instance or use the bundled profile (see below)
-- **FFmpeg** — included in the Docker image
-- *(Optional)* **NVIDIA GPU** with the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html) for hardware-accelerated encoding
-- *(Optional)* **Whisper** endpoint for foreign language detection
-- *(Optional)* **Ollama** endpoint for language classification
+- **Docker** (or Unraid). Everything else is inside the image: FFmpeg with NVENC, the job queue (Redis), the database.
+- *(Optional)* **NVIDIA GPU** for hardware encoding: on Unraid the Nvidia Driver plugin, elsewhere the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html). Without one, MediaMan encodes on the CPU.
+- *(Optional)* **Whisper** / **Ollama** endpoints for foreign language detection.
 
 ---
 
 ## Installation
 
-### Server
-
-The server image is published to the GitHub Container Registry and can be deployed with Docker Compose.
-
-**1. Create a `docker-compose.yml`:**
-
-```yaml
-services:
-  mediaman:
-    image: ghcr.io/doubleampersand/mediaman:latest
-    container_name: mediaman
-    restart: unless-stopped
-    ports:
-      - "9052:8080"
-    volumes:
-      - /mnt/user:/mnt/user:rw        # your media — adjust to your path
-      - ./data:/app/data               # persistent database and config
-    environment:
-      - REDIS_URL=redis://YOUR_REDIS_HOST:6379
-    # GPU passthrough (remove if no NVIDIA GPU on the server)
-    runtime: nvidia
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              capabilities: [gpu, video]
-
-  # Optional — remove if you already have Redis running elsewhere
-  redis:
-    image: redis:7-alpine
-    restart: unless-stopped
-    volumes:
-      - redis_data:/data
-
-volumes:
-  redis_data:
-```
-
-**2. Start:**
-
-```bash
-docker compose up -d
-```
-
-**3. Open** `http://your-server-ip:9052` in a browser.
-
-**4. Log in** with the default credentials:
-- Username: `admin`
-- Password: `changeme`
-
-> **Change your password immediately** — go to Settings → Security → Change Password.
-
----
-
 ### Unraid
 
-MediaMan is available in the Unraid Community Applications store. Search for **MediaMan** and install directly. Redis is available as a separate Community Applications template — install it first and point `REDIS_URL` at it.
+1. *(GPU only)* Install the **Nvidia Driver** plugin from Apps.
+2. Add the template: **Docker → Add Container → Template repositories**, or save
+   [`deploy/unraid/mediaman.xml`](deploy/unraid/mediaman.xml) as
+   `/boot/config/plugins/dockerMan/templates-user/my-MediaMan.xml` and pick **MediaMan** from the template list.
+3. Set **Media** to your media folder. *(GPU: switch to Advanced View and add `--runtime=nvidia` to Extra Parameters.)*
+4. **Apply**, then open the Web UI. MediaMan asks you to create your admin account, then a
+   Getting started checklist on the Dashboard walks you through adding and scanning a library.
+
+Unraid creates the folders; MediaMan creates its database, secrets and job queue on first start.
+Full details, including moving an existing install: [deploy/SERVER-UNRAID.md](deploy/SERVER-UNRAID.md).
+
+### Docker Compose
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/DoubleAmperSand/mediaman/main/docker-compose.yml
+MEDIA_DIR=/path/to/your/media docker compose up -d
+```
+
+Open `http://your-server-ip:9052` and create your admin account. Remove the `deploy:` block in
+the compose file if the machine has no NVIDIA GPU.
+
+### docker run
+
+```bash
+docker run -d --name mediaman --restart unless-stopped \
+  -p 9052:8080 -p 6379:6379 \
+  -v /path/to/your/media:/Media \
+  -v mediaman-data:/app/data \
+  --gpus all \
+  ghcr.io/doubleampersand/mediaman:latest
+```
+
+(Drop `--gpus all` without an NVIDIA GPU; drop `-p 6379:6379` if you won't add workers.)
 
 ---
 
@@ -259,14 +233,18 @@ docker compose -f docker-compose.worker.yml up -d
 
 ### Server environment variables
 
+All optional: a default install sets none of them.
+
 | Variable | Default | Description |
 |---|---|---|
-| `PORT` | `8080` | Internal server port |
-| `REDIS_URL` | `redis://localhost:6379` | Redis connection string |
-| `DATA_DIR` | `/app/data` | SQLite database and settings storage |
-| `ADMIN_USERNAME` | `admin` | Initial admin username (first run only) |
-| `ADMIN_PASSWORD` | `changeme` | Initial admin password (first run only) |
-| `JWT_SECRET` | *(auto-generated)* | Token signing key — set explicitly for multi-instance |
+| `TZ` | UTC | Time zone for quiet hours and scheduled scans |
+| `REDIS_URL` | *(built-in)* | Use your own Redis instead of the bundled one |
+| `REDIS_PUBLIC_PORT` | `6379` | Host port the built-in Redis is published on, handed to workers when they pair |
+| `JWT_SECRET` | *(generated, kept in the database)* | Session signing key |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | *(none)* | Create an admin without the browser setup (must change password on first login) |
+| `PORT` | `8080` | Port inside the container |
+| `DATA_DIR` | `/app/data` | Database, settings, built-in Redis data |
+| `MEDIAMAN_WORK_DIR` | `/app/data/work` | Encode scratch space |
 
 ### Worker environment variables
 
@@ -286,13 +264,14 @@ docker compose -f docker-compose.worker.yml up -d
 
 ## First-time Setup
 
-1. **Add a library** — Settings → Libraries → enter a name, select a category (Movies / TV / Other), browse or type the path, click Add Library.
-2. **Scan the library** — click the Scan button next to the library. Indexing runs in the background; watch progress on the Dashboard.
-3. **Check System Health** — the Dashboard shows whether Redis, FFmpeg, GPU, and your media mounts are all healthy.
-4. **Set a worker secret** — Settings → Security → Worker Secret → Generate. Copy the value into each worker's Config UI.
-5. *(Optional)* **Connect Sonarr / Radarr** — Settings → Services → add your instance URL and API key.
-6. *(Optional)* **Set up Telegram alerts** — Settings → Alerts → enter your bot token and chat ID.
-7. *(Optional)* **Build an automation workflow** — Automation → New → drag a trigger and action nodes, connect them, Save.
+1. **Create your admin account**: the first time you open the web UI it asks for one.
+2. **Follow Getting started** on the Dashboard: add a library (under `/Media`), scan it, and check
+   the GPU. Each step ticks itself off.
+3. *(Optional)* **Connect Radarr / Sonarr / Plex**: Settings → Services.
+4. *(Optional)* **Add workers**: install the worker on another machine, open its Config UI
+   (`http://worker-ip:4000`), enter this server's URL, and pair it with a code from the Workers page.
+   It picks up the job queue address and media path from the server.
+5. *(Optional)* **Telegram alerts**: Settings → Alerts. **Automation**: Automation → New.
 
 ---
 

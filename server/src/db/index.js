@@ -231,9 +231,14 @@ try {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       username TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
+      must_change_password INTEGER DEFAULT 0,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
   `);
+  // Older databases made the table before this column existed. (The ALTER above runs before
+  // the CREATE, so on a brand-new database it used to fail silently and every user insert
+  // then crashed — found by testing a fresh install.)
+  try { db.exec("ALTER TABLE users ADD COLUMN must_change_password INTEGER DEFAULT 0"); } catch {}
 
 } catch (e) {
   if (e.code === 'MODULE_NOT_FOUND' || e.message?.includes('better-sqlite3')) {

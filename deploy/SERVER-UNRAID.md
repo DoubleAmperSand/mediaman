@@ -1,96 +1,67 @@
-# Installing the MediaMan server on Unraid
+# MediaMan server on Unraid
 
-The server image is built by GitHub Actions (`.github/workflows/server-image.yml`) on every
-push to `main` that touches `server/`, `client/` or the `Dockerfile`, and published as
-`ghcr.io/doubleampersand/mediaman:latest` — the same way the worker image is.
+The image `ghcr.io/doubleampersand/mediaman:latest` is built by GitHub Actions on every push to
+`main`. It contains everything: FFmpeg with NVENC, the job queue (Redis), the web UI. On first
+start it creates its own database, session key and queue password inside the app-data folder.
 
-This guide moves an existing install (the dev server) to Unraid without losing the library,
-settings, history or paired workers, and without interrupting any encode.
+## Fresh install
 
----
+1. *(NVIDIA GPU)* **Apps → Nvidia Driver** → install, reboot if asked.
+2. **Add the template.** Save [`unraid/mediaman.xml`](unraid/mediaman.xml) as
+   `/boot/config/plugins/dockerMan/templates-user/my-MediaMan.xml`
+   (once the repo is in Community Applications, just search Apps for **MediaMan** instead).
+3. **Docker → Add Container → Template: MediaMan.** Set:
+   - **Media**: your media folder, e.g. `/mnt/user/Media`. Media on another machine? Mount the share
+     with **Unassigned Devices** (Main → Add Remote SMB/NFS Share, tick *Auto mount*) and use its
+     `/mnt/remotes/...` folder.
+   - *(NVIDIA GPU)* switch to **Advanced View** and put `--runtime=nvidia` in **Extra Parameters**.
 
-## 0. Check the image is published
+   Leave everything else as it is.
+4. **Apply.** Unraid creates the folders; nothing else to make by hand.
+5. **Open the Web UI**, create your admin account, and follow **Getting started** on the
+   Dashboard (add a library under `/Media`, scan, check the GPU).
 
-On GitHub, open the repo's **Actions** tab and confirm the latest **Publish Server Image**
-run is green. Then open your profile → **Packages** → `mediaman`:
+### Adding workers
 
-- **Public** (like `mediaman-worker`): nothing more to do.
-- **Private**: either make it public (*Package settings → Change visibility*), or on the
-  Unraid terminal run `docker login ghcr.io -u DoubleAmperSand` with a GitHub token that has
-  `read:packages`.
+Install **MediaMan Worker** on the other machine, open its Config UI (`http://worker-ip:4000`),
+enter `http://<unraid-ip>:9052` as the server URL, then pair it with a code from **Workers →
+Pair Worker**. Pairing hands it the job-queue address and password and the media path; nothing
+else to type.
 
-## 1. Prepare Unraid (no downtime)
+## Moving an existing install here
 
-1. **Nvidia Driver** plugin (Apps → search "Nvidia Driver"). Install, reboot if asked, and
-   note the GPU is listed on its settings page.
-2. **The media share.** Your media lives on the NAS (`//192.168.1.5/Media`). Install
-   **Unassigned Devices** (+ Unassigned Devices Plus), then *Main → Unassigned Devices →
-   Add Remote SMB/NFS Share* → server `192.168.1.5`, share `Media`, the same account the dev
-   server uses. Mount it and tick **Auto mount**. It appears at
-   `/mnt/remotes/192.168.1.5_Media`. Check from the Unraid terminal:
-   `ls /mnt/remotes/192.168.1.5_Media` should list `Movies`, `Sports`, `TV`.
-3. **Folders:**
-   ```bash
-   mkdir -p /mnt/user/appdata/mediaman /mnt/cache/mediaman-work
-   ```
-   The scratch folder holds a full copy of each film while it encodes (encode mode is
-   *local copy*), so it belongs on the cache SSD. No cache pool? Use any fast disk with
-   ~150 GB free.
-4. **The template.** The repo is private, so Unraid can't fetch the template by URL. Copy the
-   contents of `deploy/unraid/mediaman.xml` to
-   `/boot/config/plugins/dockerMan/templates-user/my-MediaMan.xml` (e.g. paste it into
-   `nano` on the Unraid terminal). Don't start anything yet.
+For a MediaMan that's already running elsewhere (like the dev server), keep its database and its
+existing Redis so the library, settings, history, paired workers and queued jobs all carry over.
 
-## 2. Switch over
+1. **Prepare** (no downtime): steps 1–2 of the fresh install, and mount the media share.
+2. **Pause** — old UI → **Jobs → Pause queue**. Wait for "0 running": nothing is cut off.
+3. **Stop the old server**, then take a clean copy of its database (`mediaflow.db`; ask Claude to
+   make a single-file snapshot, since the live copy is split across `-wal`/`-shm` files).
+4. **Add the container** (fresh-install step 3), and in Advanced View also set:
+   - **REDIS_URL** = the Redis the old server used (e.g. `redis://192.168.1.36:6379`), so the
+     queued jobs and the workers' connection stay as they are;
+   - remove the **Job queue port** mapping (not used with your own Redis, and it would clash with
+     a Redis already on this host's port 6379).
+   - **Media** must give the same paths the library was scanned with: the old library stored
+     `/Media/Movies/...`, so the share's root (holding `Movies`, `TV`) maps to `/Media`.
+5. **Apply**, then **stop** the container, copy the snapshot to
+   `/mnt/user/appdata/mediaman/mediaflow.db`, and **start** it again.
+6. Open the Web UI and sign in with your existing account. Check a file in **Library** opens
+   (if it says missing, the Media mapping is wrong) and test **Settings → Services**.
+7. **Point workers here**: in each worker's Config UI change the server URL to
+   `http://<unraid-ip>:9052` and save. **Workers** should show them online.
+8. **Jobs → Resume queue.**
 
-The old and new servers must **never run at the same time**: they share the Redis queue, so
-both would take jobs and both would poll Radarr/Sonarr.
+Never run the old and new servers at the same time on the same Redis: both would take jobs and
+both would poll Radarr/Sonarr. Give the old one its own Redis database (e.g. `.../6379/1`) or
+keep it stopped.
 
-1. **Jobs → Pause queue** in the old UI. Wait until the banner says everything that was
-   running has finished (0 running). Nothing is cut off, nothing half-written.
-2. **Stop the old server** (in the dev container: `supervisorctl stop mediaman-server`).
-3. **Copy the database** — with the old server stopped, so the copy is consistent:
-   `server/data/mediaflow.db` → `/mnt/user/appdata/mediaman/mediaflow.db`. If
-   `mediaflow.db-wal` / `mediaflow.db-shm` exist beside it, copy those too (or ask Claude to
-   produce a single-file snapshot first). This carries over libraries, settings,
-   Radarr/Sonarr/Plex keys, users, the worker secret and encode history.
-4. **Docker → Add Container → Template: MediaMan.** Check:
-   - **Media** = `/mnt/remotes/192.168.1.5_Media` (container side must stay `/Media`)
-   - **App data** = `/mnt/user/appdata/mediaman`
-   - **Encode scratch** = `/mnt/cache/mediaman-work`
-   - **REDIS_URL** = `redis://192.168.1.36:6379`
-   - **JWT_SECRET** = a new long random string (`openssl rand -hex 32`). You'll just log in
-     again. (Reusing the old one from `server/.env` keeps existing sessions.)
-   - **ADMIN_USERNAME / PASSWORD** — leave blank; your users come with the database.
-   - **TZ** — your time zone, e.g. `Pacific/Auckland` (blank = UTC, as the dev server ran).
-   - **Extra Parameters** already contains `--runtime=nvidia`.
-5. **Apply**, then open the container's log. You want to see:
-   - `Redis connected: redis://192.168.1.36:6379`
-   - `MediaMan server running on http://localhost:8080`
-   - no `[FATAL]` lines
-6. Open `http://<unraid-ip>:9052`, log in, and check:
-   - **Library** shows files (open one — if it says missing, the Media mapping is wrong)
-   - **Settings → Services** → *Test* on Radarr, Sonarr and Plex
-   - **Jobs** shows the paused banner with your waiting jobs
-7. **Point the NAS worker at the new server.** Its `SERVER_URL` must become
-   `http://<unraid-ip>:9052` — in the worker's config page (`http://192.168.1.5:4000`) or its
-   `.env`, then restart the worker. **Workers** should show it online. Keep
-   `SERVER_MEDIA_PATH=/Media`.
-8. **Jobs → Resume queue.** Watch the first encode finish on both the server and the NAS.
+## Updating
 
-## 3. After the move
+Pause the queue and wait for running jobs to finish (an update restarts the container, which
+stops its encodes), then **Docker → Check for updates → Apply update**, then Resume.
 
-- **Updates:** Docker tab → *Check for updates* → *Apply update*. Pause the queue first and
-  wait for running jobs to finish: updating restarts the container and kills its encodes.
-- **The dev install** must not come back on the same Redis — if the dev container restarts,
-  supervisor starts it again. Point its `REDIS_URL` at a separate Redis database (e.g.
-  `redis://192.168.1.36:6379/1`) so it has its own empty queue, and keep its own database
-  copy for development.
-- **Backups:** `/mnt/user/appdata/mediaman` holds everything. Include it in your appdata
-  backup (stop the container or use the plugin's stop-start option so the DB copy is clean).
+## Backups
 
-## Rollback
-
-Stop the Unraid container, set the NAS worker's `SERVER_URL` back, and start the old server.
-Anything done on the new server since the move (encodes recorded, settings changed) stays in
-its database only.
+Everything lives in `/mnt/user/appdata/mediaman`: database, settings, the built-in queue's data.
+The `work` folder inside it is scratch space and doesn't need backing up.

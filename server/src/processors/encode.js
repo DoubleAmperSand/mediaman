@@ -29,7 +29,9 @@ function acquireGpu() {
 // Remote workers set this env var to a fast local scratch path, e.g. /tmp/mediaman-work.
 // When absent, the server checks the perf_encode_mode setting instead.
 const WORKER_TEMP_DIR = process.env.WORKER_TEMP_DIR || null;
-const SERVER_TEMP_BASE = '/tmp/mediaman-work';
+// The image points this at /app/data/work so encode copies land on the mounted app-data
+// folder, not inside the container (where a 40 GB film fills the docker image).
+const SERVER_TEMP_BASE = process.env.MEDIAMAN_WORK_DIR || '/tmp/mediaman-work';
 
 // These processors are loaded by the worker too, which ships without a usable database.
 // Reading a setting must therefore never throw — it just means "no opinion, use the default".
