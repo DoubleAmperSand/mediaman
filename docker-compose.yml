@@ -17,7 +17,7 @@ services:
     restart: unless-stopped
     ports:
       - "9052:8080"   # web UI
-      - "6379:6379"   # built-in job queue, for workers on other machines (remove if none)
+      - "6390:6390"   # built-in job queue, for workers on other machines (remove if none)
     volumes:
       - ${MEDIA_DIR:-/srv/media}:/Media:rw   # your media; add libraries under /Media in the UI
       - ./data:/app/data                     # database, settings, queue, encode scratch

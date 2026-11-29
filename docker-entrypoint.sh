@@ -12,6 +12,9 @@ export DATA_DIR
 mkdir -p "$DATA_DIR" "${MEDIAMAN_WORK_DIR:-$DATA_DIR/work}"
 
 if [ -z "$REDIS_URL" ]; then
+  # 6390, not Redis's usual 6379: Unraid boxes and NASes often already run a Redis there,
+  # and with host networking (or a 6379:6379 mapping) the two would clash.
+  REDIS_PORT="${REDIS_PORT:-6390}"
   REDIS_DIR="$DATA_DIR/redis"
   mkdir -p "$REDIS_DIR"
   PASS_FILE="$REDIS_DIR/.password"
@@ -22,7 +25,7 @@ if [ -z "$REDIS_URL" ]; then
   CONF="$REDIS_DIR/redis.conf"
   ( umask 077; cat > "$CONF" <<CONF
 bind 0.0.0.0
-port 6379
+port $REDIS_PORT
 protected-mode no
 requirepass $PASS
 dir $REDIS_DIR
@@ -35,7 +38,7 @@ CONF
   )
   # Keep Redis running for as long as the container is: restart it if it ever exits.
   ( while true; do redis-server "$CONF" || true; echo "[redis] exited — restarting in 2s" >&2; sleep 2; done ) &
-  export REDIS_URL="redis://:$PASS@127.0.0.1:6379"
+  export REDIS_URL="redis://:$PASS@127.0.0.1:$REDIS_PORT"
   echo "[start] Using the bundled Redis (data in $REDIS_DIR)"
 else
   echo "[start] Using external Redis from REDIS_URL"

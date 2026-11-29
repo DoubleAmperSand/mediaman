@@ -75,8 +75,9 @@ ENV NVIDIA_VISIBLE_DEVICES=all
 
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
-# 8080 = web UI and API; 6379 = the bundled Redis, which remote workers connect to.
-EXPOSE 8080 6379
+# 8080 = web UI and API; 6390 = the bundled Redis (not 6379, so it never clashes with a Redis
+# already on the host), which remote workers connect to.
+EXPOSE 8080 6390
 VOLUME ["/app/data"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
   CMD curl -fsS http://127.0.0.1:${PORT}/api/health >/dev/null || exit 1

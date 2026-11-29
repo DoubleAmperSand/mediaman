@@ -2,8 +2,8 @@
 //
 // When MediaMan runs its bundled Redis (no REDIS_URL given), the server itself reaches it at
 // 127.0.0.1 — useless to a worker on another machine. Swap in the address the worker used to
-// reach this server, and the host port Redis is published on (REDIS_PUBLIC_PORT, default
-// 6379). An external Redis (REDIS_URL pointing at a real host) is handed over unchanged.
+// reach this server, and the host port Redis is published on (REDIS_PUBLIC_PORT; by default
+// the same port it listens on inside, 6390). An external Redis (REDIS_URL pointing at a real host) is handed over unchanged.
 const LOCAL = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 
 export function publicRedisUrl(workerFacingHost) {
@@ -14,7 +14,7 @@ export function publicRedisUrl(workerFacingHost) {
   if (LOCAL.has(url.hostname)) {
     if (!workerFacingHost || LOCAL.has(workerFacingHost)) return null;
     url.hostname = workerFacingHost;
-    url.port = process.env.REDIS_PUBLIC_PORT || '6379';
+    url.port = process.env.REDIS_PUBLIC_PORT || url.port || '6379';
   }
   return url.toString().replace(/\/$/, '');
 }

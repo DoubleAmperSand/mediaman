@@ -41,7 +41,7 @@ existing Redis so the library, settings, history, paired workers and queued jobs
    - **REDIS_URL** = the Redis the old server used (e.g. `redis://192.168.1.36:6379`), so the
      queued jobs and the workers' connection stay as they are;
    - remove the **Job queue port** mapping (not used with your own Redis, and it would clash with
-     a Redis already on this host's port 6379).
+     the built-in queue, which this setup doesn't run).
    - **Media** must give the same paths the library was scanned with: the old library stored
      `/Media/Movies/...`, so the share's root (holding `Movies`, `TV`) maps to `/Media`.
 5. **Apply**, then **stop** the container, copy the snapshot to

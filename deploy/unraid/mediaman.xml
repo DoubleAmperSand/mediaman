@@ -19,7 +19,7 @@
   <Category>MediaApp:Video Tools:</Category>
   <WebUI>http://[IP]:[PORT:8080]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/DoubleAmperSand/mediaman/main/deploy/unraid/mediaman.xml</TemplateURL>
-  <Icon>https://raw.githubusercontent.com/DoubleAmperSand/mediaman/main/client/public/icon.svg</Icon>
+  <Icon>https://raw.githubusercontent.com/DoubleAmperSand/mediaman/main/client/public/icon.png</Icon>
   <ExtraParams/>
   <PostArgs/>
   <CPUset/>
@@ -34,7 +34,7 @@
 
   <Config Name="Web UI" Target="8080" Default="9052" Mode="tcp" Description="Port for the web UI. Workers connect to http://this-server:PORT." Type="Port" Display="always" Required="true" Mask="false">9052</Config>
 
-  <Config Name="Job queue port" Target="6379" Default="6379" Mode="tcp" Description="The built-in job queue that workers connect to. Only needed if you add workers. If you change it, set REDIS_PUBLIC_PORT (advanced) to the same number." Type="Port" Display="always" Required="false" Mask="false">6379</Config>
+  <Config Name="Job queue port" Target="6390" Default="6390" Mode="tcp" Description="The built-in job queue that workers connect to (6390, so it doesn't clash with a Redis already on this server). Only needed if you add workers. If you change it, set REDIS_PUBLIC_PORT (advanced) to the same number." Type="Port" Display="always" Required="false" Mask="false">6390</Config>
 
   <Config Name="TZ" Target="TZ" Default="" Mode="" Description="Your time zone, e.g. Europe/London or Pacific/Auckland. Quiet hours and scheduled scans use it. Blank = UTC." Type="Variable" Display="always" Required="false" Mask="false"></Config>
 
@@ -44,7 +44,7 @@
 
   <Config Name="REDIS_URL" Target="REDIS_URL" Default="" Mode="" Description="Leave blank to use the built-in job queue. Set only to use your own Redis server instead, e.g. redis://192.168.1.10:6379." Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
 
-  <Config Name="REDIS_PUBLIC_PORT" Target="REDIS_PUBLIC_PORT" Default="6379" Mode="" Description="The host port of 'Job queue port' above, so workers are told the right one when they pair." Type="Variable" Display="advanced" Required="false" Mask="false">6379</Config>
+  <Config Name="REDIS_PUBLIC_PORT" Target="REDIS_PUBLIC_PORT" Default="" Mode="" Description="Only if you changed 'Job queue port' above: the same number, so workers are told the right port when they pair. Blank = 6390." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
 
   <Config Name="JWT_SECRET" Target="JWT_SECRET" Default="" Mode="" Description="Optional. Leave blank and MediaMan generates and keeps its own." Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
 </Container>

@@ -149,14 +149,14 @@ the compose file if the machine has no NVIDIA GPU.
 
 ```bash
 docker run -d --name mediaman --restart unless-stopped \
-  -p 9052:8080 -p 6379:6379 \
+  -p 9052:8080 -p 6390:6390 \
   -v /path/to/your/media:/Media \
   -v mediaman-data:/app/data \
   --gpus all \
   ghcr.io/doubleampersand/mediaman:latest
 ```
 
-(Drop `--gpus all` without an NVIDIA GPU; drop `-p 6379:6379` if you won't add workers.)
+(Drop `--gpus all` without an NVIDIA GPU; drop `-p 6390:6390` if you won't add workers.)
 
 ---
 
@@ -239,7 +239,7 @@ All optional: a default install sets none of them.
 |---|---|---|
 | `TZ` | UTC | Time zone for quiet hours and scheduled scans |
 | `REDIS_URL` | *(built-in)* | Use your own Redis instead of the bundled one |
-| `REDIS_PUBLIC_PORT` | `6379` | Host port the built-in Redis is published on, handed to workers when they pair |
+| `REDIS_PUBLIC_PORT` | `6390` | Host port the built-in Redis is published on, handed to workers when they pair. Only set it if you map a different host port |
 | `JWT_SECRET` | *(generated, kept in the database)* | Session signing key |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | *(none)* | Create an admin without the browser setup (must change password on first login) |
 | `PORT` | `8080` | Port inside the container |
