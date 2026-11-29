@@ -29,10 +29,14 @@ function serverMediaRoot() {
 router.get('/', requireAuth, (req, res) => {
   const workers = db.prepare('SELECT * FROM workers ORDER BY created_at DESC').all();
   const now = Date.now();
-  const result = workers.map(w => ({
-    ...w,
-    status: (now - new Date(w.last_heartbeat).getTime()) > 30000 ? 'offline' : w.status
-  }));
+  // last_heartbeat is SQLite's CURRENT_TIMESTAMP: UTC, but written without a zone
+  // ("2026-11-29 03:30:00"). new Date() would read that as local time, so with TZ set (e.g.
+  // Pacific/Auckland) every worker looked hours stale and showed offline. Parse it as UTC.
+  const seenMs = ts => ts ? Date.parse(String(ts).replace(' ', 'T') + (/[zZ]|[+-]\d\d:?\d\d$/.test(ts) ? '' : 'Z')) : NaN;
+  const result = workers.map(w => {
+    const age = now - seenMs(w.last_heartbeat);
+    return { ...w, status: !(age <= 30000) ? 'offline' : w.status };
+  });
   res.json(result);
 });
 
